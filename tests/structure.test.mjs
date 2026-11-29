@@ -319,8 +319,11 @@ test('presets.json: schema 1 · 7종 · 계약이 정한 id', () => {
   assert.equal(PRESETS.presets.length, 7);
   assert.deepEqual(
     PRESETS.presets.map((p) => p.id),
-    ['teacher', 'researcher', 'business', 'developer', 'office-worker', 'student', 'writer'],
+    // 2026-11-29 사용자 결정: 보기 틀의 차례 = 이름(label)의 가나다순 — 어느 직업도 앞세우지 않는다(개발자 · 교사 · 사업가 · 연구자 · 작가 · 직장인 · 학생)
+    ['developer', 'teacher', 'business', 'researcher', 'writer', 'office-worker', 'student'],
   );
+  const labels = PRESETS.presets.map((p) => p.label);
+  assert.deepEqual(labels, [...labels].sort(), '보기 틀은 이름의 가나다순으로 놓는다');
   for (const p of PRESETS.presets) {
     assert.equal(typeof p.label, 'string');
     assert.ok(p.label.length > 0, p.id);

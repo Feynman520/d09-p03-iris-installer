@@ -76,7 +76,7 @@ export function validateNodes(nodes, opts) {
   }
 
   if (!list.some((n) => n.level === 'R')) {
-    push(null, 'no-root', '가장 바깥 폴더(R)가 적어도 하나는 있어야 합니다. 예: 「교사」, 「연구자」.');
+    push(null, 'no-root', '가장 바깥 폴더(R)가 적어도 하나는 있어야 합니다. 예: 「사업 운영」, 「연구」, 「개인 생활」.');
   }
 
   const byId = new Map();

@@ -63,4 +63,4 @@
         { "level":"P", "nameKo":"이번 학기 수업 준비", "nameEn":"Semester Prep" } ] } ] } ] }
 ] }
 ```
-7종 id: `teacher, researcher, business, developer, office-worker, student, writer`. 개인 항목(실명·학교·회사) 금지.
+7종 id(차례 = 이름의 가나다순 — 2026-11-29 사용자 결정, 어느 직업도 앞세우지 않는다): `developer, teacher, business, researcher, writer, office-worker, student`. 개인 항목(실명·학교·회사) 금지.

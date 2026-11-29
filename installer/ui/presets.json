@@ -3,6 +3,36 @@
   "note": "작업 폴더 구성(④) 화면의 보기 틀. 개인 정보(실명·학교·회사·주소)는 한 글자도 넣지 않는다 — 빌드 정화 검사가 본다. 사용자는 고른 뒤 얼마든지 고칠 수 있다.",
   "presets": [
     {
+      "id": "developer",
+      "label": "개발자",
+      "summary": "제품·도구·배움을 나눠 둡니다.",
+      "tree": [
+        {
+          "level": "R", "nameKo": "개발자", "nameEn": "Developer",
+          "children": [
+            {
+              "level": "D", "nameKo": "제품 만들기", "nameEn": "Product Work",
+              "children": [
+                { "level": "P", "nameKo": "첫 제품", "nameEn": "First Product" }
+              ]
+            },
+            {
+              "level": "D", "nameKo": "도구 만들기", "nameEn": "Tooling",
+              "children": [
+                { "level": "P", "nameKo": "업무 자동화", "nameEn": "Work Automation" }
+              ]
+            },
+            {
+              "level": "D", "nameKo": "배움과 기록", "nameEn": "Learning",
+              "children": [
+                { "level": "P", "nameKo": "기술 노트", "nameEn": "Tech Notes" }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
       "id": "teacher",
       "label": "교사",
       "summary": "수업·학급·연수를 나눠 둡니다.",
@@ -27,37 +57,6 @@
               "level": "D", "nameKo": "연수와 성장", "nameEn": "Professional Growth",
               "children": [
                 { "level": "P", "nameKo": "연수 기록", "nameEn": "Training Notes" }
-              ]
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "id": "researcher",
-      "label": "연구자",
-      "summary": "조사·실험·논문·발표를 나눠 둡니다.",
-      "tree": [
-        {
-          "level": "R", "nameKo": "연구자", "nameEn": "Researcher",
-          "children": [
-            {
-              "level": "D", "nameKo": "연구 주제", "nameEn": "Research Topic",
-              "children": [
-                { "level": "P", "nameKo": "선행 연구 조사", "nameEn": "Literature Review" },
-                { "level": "P", "nameKo": "실험과 분석", "nameEn": "Experiments" }
-              ]
-            },
-            {
-              "level": "D", "nameKo": "논문 쓰기", "nameEn": "Paper Writing",
-              "children": [
-                { "level": "P", "nameKo": "첫 논문", "nameEn": "First Paper" }
-              ]
-            },
-            {
-              "level": "D", "nameKo": "학회와 발표", "nameEn": "Conferences",
-              "children": [
-                { "level": "P", "nameKo": "발표 준비", "nameEn": "Talk Prep" }
               ]
             }
           ]
@@ -96,29 +95,61 @@
       ]
     },
     {
-      "id": "developer",
-      "label": "개발자",
-      "summary": "제품·도구·배움을 나눠 둡니다.",
+      "id": "researcher",
+      "label": "연구자",
+      "summary": "조사·실험·논문·발표를 나눠 둡니다.",
       "tree": [
         {
-          "level": "R", "nameKo": "개발자", "nameEn": "Developer",
+          "level": "R", "nameKo": "연구자", "nameEn": "Researcher",
           "children": [
             {
-              "level": "D", "nameKo": "제품 만들기", "nameEn": "Product Work",
+              "level": "D", "nameKo": "연구 주제", "nameEn": "Research Topic",
               "children": [
-                { "level": "P", "nameKo": "첫 제품", "nameEn": "First Product" }
+                { "level": "P", "nameKo": "선행 연구 조사", "nameEn": "Literature Review" },
+                { "level": "P", "nameKo": "실험과 분석", "nameEn": "Experiments" }
               ]
             },
             {
-              "level": "D", "nameKo": "도구 만들기", "nameEn": "Tooling",
+              "level": "D", "nameKo": "논문 쓰기", "nameEn": "Paper Writing",
               "children": [
-                { "level": "P", "nameKo": "업무 자동화", "nameEn": "Work Automation" }
+                { "level": "P", "nameKo": "첫 논문", "nameEn": "First Paper" }
               ]
             },
             {
-              "level": "D", "nameKo": "배움과 기록", "nameEn": "Learning",
+              "level": "D", "nameKo": "학회와 발표", "nameEn": "Conferences",
               "children": [
-                { "level": "P", "nameKo": "기술 노트", "nameEn": "Tech Notes" }
+                { "level": "P", "nameKo": "발표 준비", "nameEn": "Talk Prep" }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "writer",
+      "label": "작가",
+      "summary": "글쓰기·자료 조사·독자를 나눠 둡니다.",
+      "tree": [
+        {
+          "level": "R", "nameKo": "작가", "nameEn": "Writer",
+          "children": [
+            {
+              "level": "D", "nameKo": "글쓰기", "nameEn": "Writing",
+              "children": [
+                { "level": "P", "nameKo": "첫 책", "nameEn": "First Book" },
+                { "level": "P", "nameKo": "짧은 글", "nameEn": "Short Pieces" }
+              ]
+            },
+            {
+              "level": "D", "nameKo": "자료 조사", "nameEn": "Source Research",
+              "children": [
+                { "level": "P", "nameKo": "취재와 자료", "nameEn": "Source Material" }
+              ]
+            },
+            {
+              "level": "D", "nameKo": "독자와 소통", "nameEn": "Readers",
+              "children": [
+                { "level": "P", "nameKo": "연재와 소식", "nameEn": "Newsletter" }
               ]
             }
           ]
@@ -181,37 +212,6 @@
               "level": "D", "nameKo": "진로 탐색", "nameEn": "Career Search",
               "children": [
                 { "level": "P", "nameKo": "진로 조사", "nameEn": "Career Research" }
-              ]
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "id": "writer",
-      "label": "작가",
-      "summary": "글쓰기·자료 조사·독자를 나눠 둡니다.",
-      "tree": [
-        {
-          "level": "R", "nameKo": "작가", "nameEn": "Writer",
-          "children": [
-            {
-              "level": "D", "nameKo": "글쓰기", "nameEn": "Writing",
-              "children": [
-                { "level": "P", "nameKo": "첫 책", "nameEn": "First Book" },
-                { "level": "P", "nameKo": "짧은 글", "nameEn": "Short Pieces" }
-              ]
-            },
-            {
-              "level": "D", "nameKo": "자료 조사", "nameEn": "Source Research",
-              "children": [
-                { "level": "P", "nameKo": "취재와 자료", "nameEn": "Source Material" }
-              ]
-            },
-            {
-              "level": "D", "nameKo": "독자와 소통", "nameEn": "Readers",
-              "children": [
-                { "level": "P", "nameKo": "연재와 소식", "nameEn": "Newsletter" }
               ]
             }
           ]
