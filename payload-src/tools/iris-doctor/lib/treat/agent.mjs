@@ -92,7 +92,7 @@ const RESULT_SHAPE = '{"did":["한 일(짧게, 바꾼 파일의 자리 포함)"]
 
 function diagnosePrompt({ symptom }) {
   return [
-    '너는 IRIS Doctor 의 진단 담당이다. 이 PC 의 IRIS(교사가 쓰는 에이전트 작업 환경 — 창 프로그램 · 중계기 · 클로드/코덱스 CLI)에 문제가 있다.',
+    '너는 IRIS Doctor 의 진단 담당이다. 이 PC 의 IRIS(사용자가 쓰는 에이전트 작업 환경 — 창 프로그램 · 중계기 · 클로드/코덱스 CLI)에 문제가 있다.',
     '**지금은 원인을 찾는 단계다. 아무것도 바꾸지 않는다(읽기만).** 지금 폴더의 context.json 에 기계 검진표(정상이 아닌 항목)와 IRIS 의 자리들이 있다. 먼저 그것을 읽고, 필요한 만큼 파일과 상태를 직접 살펴 원인을 찾아라.',
     symptom ? `사용자가 적은 증상: ${symptom}` : '',
     RULES_KO,
