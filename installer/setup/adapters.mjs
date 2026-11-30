@@ -992,17 +992,14 @@ export async function run(ctx) {
     recorded.missing.push({ what: 'superpowers 스킬 폴더', from: recorded.codex.skills.source ?? null });
   }
 
-  // ── 8. UI/UX Pro Max — 코덱스 스킬 생성기 ─────────────────────────────
-  recorded.codex.uiUx = await runUiUxProMax(ctx, { fs, root, log });
-  if (recorded.codex.uiUx.status !== 'ok') {
-    addPending('코덱스 UI/UX 스킬', `스킬 생성기를 돌리지 못했습니다(${recorded.codex.uiUx.reason ?? recorded.codex.uiUx.status})`);
-  }
+  // (2.0.67 까지 여기 있던 8번 걸음 = 코덱스 스킬 생성기 부품은 2.0.68 에서 뺐다. 이 단계는 코덱스 스킬 폴더에서 아무것도
+  //  지우지 않으므로, 옛 판이 만들어 둔 스킬은 업데이트 뒤에도 그대로 남는다 — 치우는 걸음을 만들지 않는다.)
 
-  // ── 9. 코덱스 훅 ──────────────────────────────────────────────────────
+  // ── 8. 코덱스 훅 ──────────────────────────────────────────────────────
   recorded.codex.hooks = writeCodexHooks(ctx, { fs, root });
   if (recorded.codex.hooks.written !== 'unchanged') note('codex', recorded.codex.hooks.path);
 
-  // ── 10. 대기 판정(오피스·한컴·엣지) ───────────────────────────────────
+  // ── 9. 대기 판정(오피스·한컴·엣지) ────────────────────────────────────
   const apps = await detectApps(ctx, { log });
   recorded.apps = apps;
   for (const spec of specs) {
@@ -1014,7 +1011,7 @@ export async function run(ctx) {
   const edge = ctx?.precheck?.edge?.present ?? ctx?.precheck?.recorded?.edge?.present;
   if (edge === false) addPending('브라우저 조작(Playwright)', '엣지 브라우저를 찾지 못함 — 엣지를 설치하면 바로 쓰입니다');
 
-  // ── 11. MCP 중계기 메뉴판 조사(일회성 — 매 세션이 아니라 설치·업데이트 때 한 번) ──
+  // ── 10. MCP 중계기 메뉴판 조사(일회성 — 매 세션이 아니라 설치·업데이트 때 한 번) ──
   if (recorded.relay.claude.length || recorded.relay.codex.length) {
     recorded.relay.survey = await runRelaySurvey(ctx, { fs, root, log });
   }
@@ -1566,33 +1563,7 @@ function copySuperpowersSkills(ctx, { fs, root, log }) {
 }
 
 // ---------------------------------------------------------------------------
-// 8. UI/UX Pro Max (코덱스 스킬 생성기)
-// ---------------------------------------------------------------------------
-
-// 이 도구는 "스킬을 만들어 주는 프로그램"이라 파일 복사만으로는 끝나지 않는다.
-// 오프라인으로 한 번 돌려 `<CODEX_HOME>\skills\` 에 스킬을 놓게 한다. 실패해도
-// 설치를 멈추지 않는다 — 대기 기능 한 줄로 남긴다.
-async function runUiUxProMax(ctx, { fs, root, log }) {
-  const entry = toolEntry(ctx, 'ui-ux-pro-max');
-  if (!entry || !fs.existsSync(entry)) return { status: 'skipped', reason: '도구가 꾸러미에 없음' };
-  if (typeof ctx.run !== 'function') return { status: 'skipped', reason: '실행 헬퍼 없음' };
-  const node = nodeExePath(root);
-  const env = { ...(ctx.env ?? {}), CODEX_HOME: codexHomeDir(root) };
-  try {
-    const res = await ctx.run(node, [entry, 'init', '--ai', 'codex', '--offline'], { cwd: root, env });
-    if (res && res.code !== 0) {
-      log(`[adapters] UI/UX 스킬 생성기가 ${res.code} 로 끝났습니다(설치는 계속)`);
-      return { status: 'failed', reason: `종료 코드 ${res.code}`, err: String(res.err ?? '').slice(0, 400) };
-    }
-    return { status: 'ok', out: String(res?.out ?? '').slice(0, 200) };
-  } catch (e) {
-    log(`[adapters] UI/UX 스킬 생성기를 돌리지 못했습니다(${e?.message ?? e})`);
-    return { status: 'failed', reason: String(e?.message ?? e).slice(0, 200) };
-  }
-}
-
-// ---------------------------------------------------------------------------
-// 9. 코덱스 훅
+// 8. 코덱스 훅
 // ---------------------------------------------------------------------------
 
 function writeCodexHooks(ctx, { fs, root }) {
@@ -1606,7 +1577,7 @@ function writeCodexHooks(ctx, { fs, root }) {
 }
 
 // ---------------------------------------------------------------------------
-// 10. 오피스·한컴 판정
+// 9. 오피스·한컴 판정
 // ---------------------------------------------------------------------------
 
 // 준비 검사(③)가 이미 본 게 있으면 그걸 쓰고, 없으면 레지스트리를 직접 본다.

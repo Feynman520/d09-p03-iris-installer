@@ -257,6 +257,31 @@ test('applyUpdateReset: 옛 기록을 지우지 않고 status 만 pending 으로
   assert.equal(receipt.setup.checks.status, 'done');
 });
 
+// 2.0.68(2026-11-29 사용자 결정): 부품 `ui-ux-pro-max` 를 잠금표에서 뺐다. 그 부품이 적힌 옛 영수증(2.0.67 이하 설치)을 만나도
+// 업데이트는 그 부품에 대해 아무것도 계획하지 않는다 — 바뀐 부품으로 세지 않고, 그 때문에 단계를 더 되돌리지 않으며, 옛 기록을 지우지도 않는다.
+test('plan (2.0.68): 잠금표에서 빠진 부품이 옛 영수증에 적혀 있어도 계획은 그 부품을 건드리지 않는다(바뀜 0 · 되돌림 그대로 · 기록 그대로)', () => {
+  const GONE = 'ui-ux-pro-max';
+  assert.equal(GONE in REAL_LOCK.parts, false, '이 부품은 잠금표에 없다');
+  const receipt = priorReceipt();
+  const oldRecord = {
+    identity: { version: '2.15.0', sha256: `${'e'.repeat(63)}1`, tail: '2.15.0' },
+    dest: '_agent/shared/tools/npm/ui-ux-pro-max/2.15.0',
+    verified: true,
+  };
+  receipt.setup.unpack.recorded.parts[GONE] = oldRecord;
+  receipt.setup.adapters.recorded = { codex: { uiUx: { status: 'ok' } } };
+
+  const base = planUpdateReset({ receipt: priorReceipt(), lock: REAL_LOCK, manifest: FAKE_MANIFEST });
+  const plan = planUpdateReset({ receipt, lock: REAL_LOCK, manifest: FAKE_MANIFEST });
+  assert.deepEqual(plan, base, '그 부품이 영수증에 있든 없든 계획이 같다');
+  assert.equal(plan.changed.includes(GONE), false);
+  assert.deepEqual(plan.reset, [...ALWAYS_RESET]);
+
+  applyUpdateReset(receipt, plan);
+  assert.deepEqual(receipt.setup.unpack.recorded.parts[GONE], oldRecord, '옛 풀기 기록을 지우지 않는다');
+  assert.deepEqual(receipt.setup.adapters.recorded.codex.uiUx, { status: 'ok' }, '옛 설정 단계 기록도 그대로');
+});
+
 // ===========================================================================
 // 서버 경로
 // ===========================================================================

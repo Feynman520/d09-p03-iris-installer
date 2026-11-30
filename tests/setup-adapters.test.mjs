@@ -18,7 +18,7 @@ after(() => { fs.rmSync(tmp, { recursive: true, force: true }); });
 const under = (root, rel) => path.join(root, String(rel).split('/').join(path.sep));
 
 // ⑤-1 풀기가 끝난 상태를 흉내 낸다: 잠금표 dest 에 도구 폴더가 이미 있다.
-function makeTools(root, { withDocumentSkills = false, withUiUx = false } = {}) {
+function makeTools(root, { withDocumentSkills = false } = {}) {
   const put = (p, body) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, body); };
 
   const sp = under(root, LOCK.parts.superpowers.dest);
@@ -43,9 +43,6 @@ function makeTools(root, { withDocumentSkills = false, withUiUx = false } = {}) 
   if (withDocumentSkills) {
     put(path.join(under(root, LOCK.parts['document-skills'].dest), '.claude-plugin', 'plugin.json'), '{"name":"document-skills"}\n');
     put(path.join(under(root, LOCK.parts['document-skills'].dest), 'skills', 'xlsx', 'SKILL.md'), '# xlsx\n');
-  }
-  if (withUiUx) {
-    put(path.join(under(root, LOCK.parts['ui-ux-pro-max'].dest), ...LOCK.parts['ui-ux-pro-max'].entry.split('/')), '// ui-ux\n');
   }
   // 훅 스크립트는 ⑤-1 이 `_agent\claude\scripts` 로 풀지만, 이 시험은 풀기 전
   // 상태(= payload\policy\hooks 에서 복사)를 확인한다.
@@ -308,8 +305,8 @@ test('adapters: 빈 루트 -> 클로드 설정 5파일 + 코덱스 설정 2파�
   assert.deepEqual(recorded.codex.skills.copied.sort(), ['brainstorming', 'systematic-debugging', 'writing-plans']);
   assert.equal(recorded.apps.office, true);
   assert.equal(recorded.apps.hancom, true);
-  // 오피스·한컴·엣지가 다 있으면 남는 대기는 document-skills 와 UI/UX 둘뿐
-  assert.deepEqual(pending.map((p) => p.capability).sort(), ['문서 작성 스킬(엑셀·워드·PPT·PDF)', '코덱스 UI/UX 스킬']);
+  // 오피스·한컴·엣지가 다 있으면 남는 대기는 document-skills 하나뿐(2.0.68 — 코덱스 스킬 생성기 걸음이 없어져 그 대기 줄도 없다)
+  assert.deepEqual(pending.map((p) => p.capability).sort(), ['문서 작성 스킬(엑셀·워드·PPT·PDF)']);
   for (const p of pending) assert.ok(typeof p.reason === 'string' && p.reason.length > 5);
 });
 
@@ -870,27 +867,40 @@ test('adapters: 오피스·한컴·엣지가 없으면 등록은 하되 대기�
   assert.ok(ctx.runCalls.some(([exe, sub]) => exe === 'reg' && sub === 'query'));
 });
 
-test('adapters: UI/UX 스킬 생성기를 오프라인·코덱스 대상으로 부른다', async () => {
-  const ctx = makeCtx('uiux', { apps: { office: true, hancom: true }, tools: { withUiUx: true } });
-  const { recorded, pending } = await ctx && await adapters.run(ctx);
-  const call = ctx.runCalls.find((c) => String(c[1] ?? '').includes('ui-ux-pro-max'));
-  assert.ok(call, 'ui-ux-pro-max 를 부르지 않았다');
-  assert.equal(call[0], adapters.nodeExePath(ctx.root));
-  assert.deepEqual(call.slice(2), ['init', '--ai', 'codex', '--offline']);
-  assert.equal(recorded.codex.uiUx.status, 'ok');
-  assert.ok(!pending.some((p) => p.capability === '코덱스 UI/UX 스킬'));
+// 2.0.68(2026-11-29 사용자 결정): 부품 `ui-ux-pro-max`(코덱스 스킬 생성기)와 그 걸음을 뺐다.
+test('adapters (2.0.68): 소스에 코덱스 스킬 생성기 걸음이 없다(부품 이름 · 함수 · 대기 줄)', () => {
+  const src = fs.readFileSync(path.join(REPO, 'installer', 'setup', 'adapters.mjs'), 'utf8');
+  for (const gone of ['ui-ux-pro-max', 'runUiUxProMax', 'uiUx', '코덱스 UI/UX 스킬']) {
+    assert.equal(src.includes(gone), false, `adapters.mjs 에 "${gone}" 이(가) 남아 있다`);
+  }
+  assert.equal('ui-ux-pro-max' in LOCK.parts, false, '잠금표에도 없다');
 });
 
-test('adapters: UI/UX 생성기가 실패해도 설치는 계속된다', async () => {
-  const ctx = makeCtx('uiuxfail', { apps: { office: true, hancom: true }, tools: { withUiUx: true } });
-  ctx.run = async (exe, args) => {
-    if (String(args[0] ?? '').includes('ui-ux-pro-max')) return { code: 3, out: '', err: 'boom' };
-    return { code: 0, out: '', err: '' };
-  };
+// 옛 판(≤2.0.67)이 깔린 PC 를 업데이트하는 경우: 그 도구 폴더와 그것이 만든 코덱스 스킬이 이미 있다.
+// 새 판의 설정 단계는 그 도구를 부르지 않고, 그 폴더 · 스킬을 지우지도 고치지도 않으며, 대기 기능에 적지도 않는다.
+test('adapters (2.0.68): 옛 판이 놓은 스킬 생성기 도구와 만들어 둔 코덱스 스킬이 있어도 부르지 않고 그대로 둔다', async () => {
+  const ctx = makeCtx('uiux-kept', { apps: { office: true, hancom: true } });
+  const put = (p, body) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, body); };
+  const listing = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile())
+    .map((e) => { const f = path.join(e.parentPath ?? e.path, e.name); const st = fs.statSync(f); return `${path.relative(dir, f)}|${st.size}|${st.mtimeMs}|${fs.readFileSync(f, 'utf8')}`; })
+    .sort();
+  const toolDir = path.join(ctx.root, '_agent', 'shared', 'tools', 'npm', 'ui-ux-pro-max');
+  put(path.join(toolDir, '2.15.0', 'node_modules', 'ui-ux-pro-max-cli', 'dist', 'index.js'), '// cli\n');
+  const skills = adapters.codexSkillsDir(ctx.root);
+  const made = ['banner-design', 'brand', 'design', 'design-system', 'slides', 'ui-styling'];
+  for (const name of made) put(path.join(skills, name, 'SKILL.md'), `# ${name} (옛 판이 만든 것)\n`);
+  const before = { tool: listing(toolDir), skills: made.map((name) => listing(path.join(skills, name))) };
+
   const { recorded, pending } = await adapters.run(ctx);
-  assert.equal(recorded.codex.uiUx.status, 'failed');
-  assert.ok(pending.some((p) => p.capability === '코덱스 UI/UX 스킬'));
-  // 나머지는 정상 등록
+
+  assert.deepEqual(ctx.runCalls.filter((c) => c.some((a) => String(a ?? '').includes('ui-ux-pro-max'))), [], '그 도구를 부르지 않는다');
+  assert.equal('uiUx' in recorded.codex, false, '기록 칸도 없다');
+  assert.equal(pending.some((p) => /UI\/UX/.test(p.capability)), false, '대기 기능에 적지 않는다');
+  assert.deepEqual(listing(toolDir), before.tool, '옛 도구 폴더는 시각 · 내용까지 그대로');
+  assert.deepEqual(made.map((name) => listing(path.join(skills, name))), before.skills, '만들어 둔 스킬도 그대로');
+  // 이 단계가 하던 다른 일(수퍼파워 스킬 복사 · MCP 등록)은 그대로다
+  assert.deepEqual(recorded.codex.skills.copied.sort(), ['brainstorming', 'systematic-debugging', 'writing-plans']);
   assert.equal(Object.keys(readJson(agentFile(ctx.root, 'claude', '.claude.json')).mcpServers).length, 6);
 });
 

@@ -353,7 +353,7 @@ export async function seedSoul({ root, lock, deadUrl, control = null, nodeStandI
     offline: true,
     log: (line) => { logs.push(line); log(line); },
     progress: () => {},
-    // 바깥 프로그램을 띄우지 않는다(레지스트리 조회 · 스킬 생성기 · 중계기 조사 전부 "없음"으로 답한다).
+    // 바깥 프로그램을 띄우지 않는다(레지스트리 조회 · 중계기 조사 전부 "없음"으로 답한다).
     run: async () => ({ code: 1, out: '', err: 'firstrun-probe: not run' }),
     fs,
     env: { PATH: '' },

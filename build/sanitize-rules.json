@@ -32,7 +32,6 @@
         { "path": "**/tools/frontend-design*/**", "why": "상류 플러그인(anthropics/claude-plugins-official, Apache-2.0)의 저작자 메타·README." },
         { "path": "**/tools/insane-search*/**", "why": "상류 플러그인(fivetaku/insane-search, MIT)의 시험 자료 속 예시 주소." },
         { "path": "**/tools/document-skills*/**", "why": "상류 스킬(anthropics/skills)의 저작자 메타. (현재는 설치 중 내려받기라 동봉되지 않지만 규칙은 미리 둔다.)" },
-        { "path": "**/tools/ui-ux-pro-max*/**", "why": "상류 npm 패키지의 저작자 메타." },
         { "path": "**/tools/playwright-mcp*/**", "why": "상류 npm 패키지의 저작자 메타." }
       ]
     },

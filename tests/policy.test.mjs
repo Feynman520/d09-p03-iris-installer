@@ -233,16 +233,24 @@ test('policy: hooks/*.ps1 are pure ASCII (PS 5.1 reads them without a BOM)', () 
 test('policy: licenses/ exists and its README states who fills it (auto vs manual)', () => {
   // The per-part license copies are collected by the build (T07); this folder
   // is also where the manual ones go -- the parts whose license text lives only
-  // in a README (ui-ux-pro-max's CC-BY-NC-4.0 skill assets) and would otherwise
-  // be collected as nothing at all. Git cannot track an empty folder, so the
-  // README is what makes the directory ship.
+  // in a README and would otherwise be collected as nothing at all. Git cannot
+  // track an empty folder, so the README is what makes the directory ship.
   const dir = path.join(POLICY, 'licenses');
   assert.ok(fs.statSync(dir).isDirectory(), 'payload-src/policy/licenses/ must exist');
   const text = read(path.join('licenses', 'README.md'));
   assert.match(text, /자동/, 'licenses/README.md must say which copies are collected automatically');
   assert.match(text, /수동/, 'licenses/README.md must say which copies are added by hand');
-  assert.ok(text.includes('ui-ux-pro-max'), 'licenses/README.md must list the ui-ux-pro-max manual item');
-  assert.ok(text.includes('CC-BY-NC-4.0'), 'licenses/README.md must keep the CC-BY-NC-4.0 non-commercial notice');
+  // 2.0.68: the part ui-ux-pro-max (CC-BY-NC-4.0 skill assets) was removed. The
+  // folder's own rule says a removed part's notice goes with it -- a notice for
+  // a part that is not shipped is a false statement.
+  for (const name of ['README.md', path.join('licenses', 'README.md')]) {
+    assert.ok(!read(name).includes('ui-ux-pro-max'), `payload-src/policy/${name} still lists the removed part ui-ux-pro-max`);
+    assert.ok(!read(name).includes('CC-BY-NC'), `payload-src/policy/${name} still carries the removed part's non-commercial notice`);
+  }
+  assert.deepEqual(
+    fs.readdirSync(dir).filter((n) => /ui-ux-pro-max/i.test(n)), [],
+    'payload-src/policy/licenses/ must not keep a notice file for the removed part',
+  );
   assert.ok(
     read('README.md').includes('licenses\\'),
     'payload-src/policy/README.md must mention the licenses\\ folder',

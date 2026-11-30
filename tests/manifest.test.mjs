@@ -182,7 +182,7 @@ test('lock v2: repo-relative dir/file sources exist in this checkout', () => {
 
 test('lock v2: the tools promised by 설계 3-2 are all in the lock', () => {
   const want = [
-    'superpowers', 'self-improve', 'playwright-mcp', 'ui-ux-pro-max',
+    'superpowers', 'self-improve', 'playwright-mcp',
     'hwp-automation', 'excel-automation', 'ppt-automation', 'word-automation', 'pdf-automation',
     'document-mcp-wheelhouse', 'document-skills', 'frontend-design', 'insane-search',
     'hooks', 'hwpx-templates', 'gen-image', 'ontology', 'ontology-spec', 'folder-icon',
@@ -190,6 +190,18 @@ test('lock v2: the tools promised by 설계 3-2 are all in the lock', () => {
   ];
   const missing = want.filter((n) => !(n in lock.parts));
   assert.deepEqual(missing, [], 'bundled tool parts missing from lock.json');
+});
+
+// 2.0.68 (user decision 2026-11-29): the part `ui-ux-pro-max` was removed -- its
+// bundled skill assets carried a non-commercial-only (CC-BY-NC) notice. Nothing
+// in the lock may bring such a condition back unnoticed.
+test('lock v2 (2.0.68): ui-ux-pro-max is not in the lock and no part states a non-commercial condition', () => {
+  assert.equal('ui-ux-pro-max' in lock.parts, false, 'the part was removed in 2.0.68');
+  const nonCommercial = /CC-BY-NC|non-?commercial|비상업/i;
+  const flagged = parts
+    .filter(([, p]) => nonCommercial.test(`${p.license ?? ''} ${p.licenseNotice ?? ''} ${p.note ?? ''}`))
+    .map(([name]) => name);
+  assert.deepEqual(flagged, [], 'a part with a non-commercial condition is back in lock.json');
 });
 
 test('lock v2: every part lands under the soul root in a known place', () => {

@@ -227,20 +227,6 @@
       "license": "Apache-2.0",
       "note": "브라우저는 내려받지 않는다 -- 설치·실행 모두 윈도 내장 Edge 채널을 쓴다(설계 D2-11). env 는 수집(T07)과 설치 양쪽에 걸어야 한다."
     },
-    "ui-ux-pro-max": {
-      "kind": "npm-prefix",
-      "npm": "ui-ux-pro-max-cli",
-      "version": "2.15.0",
-      "integrity": "sha512-D0J/C40xrzzi5si6ZLtRGbEE5v3QjL7d4wJNnasmP3yfDSrGiuqVCdwQiqCNnIkbqOuVoA/uonR2o1WKXh3urw==",
-      "tarball": "https://registry.npmjs.org/ui-ux-pro-max-cli/-/ui-ux-pro-max-cli-2.15.0.tgz",
-      "entry": "node_modules/ui-ux-pro-max-cli/dist/index.js",
-      "file": "tools/ui-ux-pro-max.zip",
-      "dest": "_agent/shared/tools/npm/ui-ux-pro-max/2.15.0",
-      "redistribute": "bundle",
-      "license": "MIT CLI metadata; bundled skill assets state CC-BY-NC-4.0 in package README",
-      "licenseNotice": "비상업 사용 조건(CC-BY-NC-4.0)이 붙은 스킬 자산이 들어 있다 -- 부품 허가서 목록과 화면 표기에서 이 문구를 지우지 않는다.",
-      "note": "Codex 쪽 스킬 생성기."
-    },
     "hwp-automation": {
       "kind": "git",
       "repo": "https://github.com/Feynman520/d01-p01-hwp-form-automation-mcp.git",

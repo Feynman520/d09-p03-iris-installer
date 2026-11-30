@@ -96,7 +96,7 @@ export const UNPACK_ORDER = [
   // IRIS Doctor(2.0.66): 동봉 node 로 돌고(옆 폴더 `..\node`) 창 · 중계기 부품을 검진하므로 그것들 뒤에 놓는다.
   'iris-doctor',
   // 도구
-  'superpowers', 'self-improve', 'playwright-mcp', 'ui-ux-pro-max',
+  'superpowers', 'self-improve', 'playwright-mcp',
   'hwp-automation', 'excel-automation', 'ppt-automation', 'word-automation', 'pdf-automation',
   'document-mcp-wheelhouse', 'frontend-design', 'insane-search', 'gen-image',
   // 영혼 살림 (`agy-hook-bridge` 는 가드 둘 옆에 놓이는 파일 묶음이라 `hooks` 바로 뒤)
@@ -165,7 +165,9 @@ export const V2_LAYOUT = {
   superpowers: { kind: 'archive', strip: 0, mode: 'slot' },
   'self-improve': { kind: 'archive', strip: 0, mode: 'slot' },
   'playwright-mcp': { kind: 'archive', strip: 0, mode: 'slot' },
-  'ui-ux-pro-max': { kind: 'archive', strip: 0, mode: 'slot' },
+  // 2.0.68(2026-11-29 사용자 결정): 부품 `ui-ux-pro-max`(코덱스 스킬 생성기)를 뺐다 — 순서표 · 배치표 · 잠금표 어디에도 없다.
+  // 이미 깔린 PC 의 그 부품 폴더와 그것이 만든 코덱스 스킬은 건드리지 않는다: 풀기는 잠금표에 있는 부품만 돌고(partsToUnpack),
+  // 잠금표에서 사라진 부품을 치우는 걸음은 없다(만들지 않는다 — 업데이트는 그 사람 PC 의 것을 지우지 않는다).
   'hwp-automation': { kind: 'archive', strip: 0, mode: 'slot' },
   'excel-automation': { kind: 'archive', strip: 0, mode: 'slot' },
   'ppt-automation': { kind: 'archive', strip: 0, mode: 'slot' },

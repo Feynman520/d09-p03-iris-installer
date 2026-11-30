@@ -659,6 +659,65 @@ test('unpack (2.0.64): 잠금표에 없는 선택 모듈이 이미 깔려 있어
   assert.deepEqual(fs.readdirSync(path.dirname(mod)), ['messenger'], '.prev 같은 곁폴더가 생기지 않는다');
 });
 
+// 2.0.68(2026-11-29 사용자 결정 "사용하지도 않는거네... 그럼 그냥 빼자"): 부품 `ui-ux-pro-max`(코덱스 스킬 생성기)를 뺐다.
+test('unpack (2.0.68): 진짜 lock.json · 순서표 · 배치표에 부품 ui-ux-pro-max 가 없다', () => {
+  const GONE = 'ui-ux-pro-max';
+  const lock = JSON.parse(fs.readFileSync(path.join(REPO, 'lock.json'), 'utf8'));
+  assert.equal(GONE in lock.parts, false, '잠금표에 없다');
+  assert.deepEqual(
+    Object.entries(lock.parts).filter(([, p]) => /ui-ux-pro-max/.test(JSON.stringify(p))).map(([id]) => id), [],
+    '다른 부품의 줄(file · dest · npm 이름)에도 그 이름이 없다',
+  );
+  assert.equal(unpack.UNPACK_ORDER.includes(GONE), false, '놓는 순서표에 없다');
+  assert.equal(GONE in unpack.V2_LAYOUT, false, '배치표에 없다');
+  assert.equal(unpack.partsToUnpack({ lock }).includes(GONE), false, '풀 목록에도 없다');
+});
+
+test('unpack (2.0.68): 잠금표에서 빠진 부품이 이미 깔려 있어도(옛 판이 놓음) 풀기는 그 폴더 · 그것이 만든 스킬 · 옛 기록을 건드리지 않는다', async () => {
+  const GONE = 'ui-ux-pro-max';
+  const DEST = `_agent/shared/tools/npm/${GONE}/2.15.0`;
+  // 옛 판(≤2.0.67): 그 부품이 잠금표에 있고, 풀기가 판 폴더에 놓았다.
+  const v1 = await makePayload('gonepart-v1', { nodeVersion: '24.21.0' });
+  const goneSrc = path.join(tmp, 'gonepart-v1', '_gone');
+  put(path.join(goneSrc, 'node_modules', 'ui-ux-pro-max-cli', 'dist', 'index.js'), '// cli\n');
+  put(path.join(goneSrc, 'node_modules', 'ui-ux-pro-max-cli', 'assets', 'skills', 'design', 'SKILL.md'), '# design\n');
+  await zipFrom(goneSrc, path.join(v1.payloadDir, 'tools', `${GONE}.zip`));
+  v1.lock.parts[GONE] = { kind: 'npm-prefix', version: '2.15.0', file: `tools/${GONE}.zip`, dest: DEST, entry: 'node_modules/ui-ux-pro-max-cli/dist/index.js' };
+  v1.manifest.parts[GONE] = { file: `tools/${GONE}.zip`, version: '2.15.0', sha256: `sha-${GONE}-2.15.0`, dest: DEST };
+  const ctx = makeCtx('gonepart', { built: v1 });
+  ctx.verifiers = passAll(v1.lock);
+  const first = await unpack.run(ctx);
+  assert.ok(first.recorded.placed.includes(GONE), '옛 판은 그 부품을 놓았다');
+
+  const partDir = path.join(ctx.root, '_agent', 'shared', 'tools', 'npm', GONE);
+  assert.ok(fs.existsSync(path.join(partDir, '2.15.0', 'node_modules', 'ui-ux-pro-max-cli', 'dist', 'index.js')));
+  // 옛 판의 설정 단계가 그 도구로 만들어 둔 코덱스 스킬 + 그 사람이 고친 흔적.
+  const skills = path.join(ctx.root, '_agent', 'codex', 'skills');
+  put(path.join(skills, 'design', 'SKILL.md'), '# design (그 사람이 고침)\n');
+  put(path.join(skills, 'ui-styling', 'SKILL.md'), '# ui-styling\n');
+  const stateFile = path.join(ctx.root, '_agent', 'setup', 'unpack-state.json');
+  const priorRecord = JSON.parse(fs.readFileSync(stateFile, 'utf8')).parts[GONE];
+  assert.ok(priorRecord?.verified, '옛 풀기 기록이 있다');
+  const before = { part: snapshot(partDir), skills: snapshot(skills) };
+
+  // 새 판(2.0.68~): 잠금표에 그 부품이 없다. 다른 부품 하나는 실제로 바뀐다.
+  const v2 = await makePayload('gonepart-v2', { nodeVersion: '25.0.0' });
+  assert.equal(GONE in v2.lock.parts, false);
+  const ctx2 = makeCtx('gonepart', { built: v2, root: ctx.root });
+  ctx2.verifiers = passAll(v2.lock);
+  const { recorded } = await unpack.run(ctx2);
+
+  assert.ok(recorded.placed.includes('node'), '업데이트는 실제로 일했다');
+  for (const list of [recorded.placed, recorded.skipped]) assert.equal(list.includes(GONE), false, '놓지도 건너뛰지도 않는다 — 아예 모른다');
+  assert.equal(recorded.moved.some((m) => m.part === GONE), false, '옆으로 옮기지도 않는다');
+  assert.equal(GONE in recorded.parts, false);
+  assert.deepEqual(snapshot(partDir), before.part, '부품 폴더는 시각·내용까지 그대로');
+  assert.deepEqual(fs.readdirSync(path.dirname(partDir)).filter((n) => n.startsWith(GONE)), [GONE], '.prev 같은 곁폴더가 생기지 않는다');
+  assert.deepEqual(fs.readdirSync(partDir), ['2.15.0']);
+  assert.deepEqual(snapshot(skills), before.skills, '만들어 둔 코덱스 스킬도 그대로');
+  assert.deepEqual(JSON.parse(fs.readFileSync(stateFile, 'utf8')).parts[GONE], priorRecord, '옛 풀기 기록도 지우지 않는다');
+});
+
 test('unpack: 진짜 lock.json 의 부품이 전부 배치표에 있다(뼈대·내려받기 몫 제외)', async () => {
   const lock = JSON.parse(fs.readFileSync(path.join(REPO, 'lock.json'), 'utf8'));
   const ctx = { lock, root: 'X:\\soul', payloadDir: 'X:\\payload' };
