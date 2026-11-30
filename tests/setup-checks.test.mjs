@@ -1168,3 +1168,84 @@ test('검사12·13 (2.0.31): IRIS_INSTALLER_OFFLINE=1 이면 살아 있는 중�
     if (prev === undefined) delete process.env.IRIS_INSTALLER_OFFLINE; else process.env.IRIS_INSTALLER_OFFLINE = prev;
   }
 });
+
+// ---------------------------------------------------------------------------
+// 「하루 한 번 새 판 · 공지 확인」 알림 표시(_agent\checkin\told.json) — 낱개 규칙은 tests/setup-checkin.test.mjs
+// ---------------------------------------------------------------------------
+const toldFile = (root) => path.join(root, '_agent', 'checkin', 'told.json');
+
+test('단계 전체: 설치 화면의 체크 값(decisions.checkin)대로 알림 표시를 남긴다 — 값이 없으면 쓰지 않는다', async () => {
+  const on = fullyPassingRoot('checkin-on');
+  await runChecksStage(stageCtx(on, { decisions: { interview: true, nodes: [], checkin: true } }), { spawn: fakeSpawn() });
+  assert.equal(fs.readFileSync(toldFile(on), 'utf8'), '{"told":true,"by":"installer","enabled":true}');
+
+  const off = fullyPassingRoot('checkin-off');
+  await runChecksStage(stageCtx(off, { decisions: { interview: true, nodes: [], checkin: false } }), { spawn: fakeSpawn() });
+  assert.equal(fs.readFileSync(toldFile(off), 'utf8'), '{"told":true,"by":"installer","enabled":false}');
+
+  // 값 없이 온 설치(옛 화면 · 무인 설치): "켬"으로 치지 않는다 — 폴더도 만들지 않는다.
+  for (const decisions of [undefined, null, { interview: true, nodes: [] }]) {
+    const none = fullyPassingRoot('checkin-none');
+    await runChecksStage(stageCtx(none, decisions === undefined ? {} : { decisions }), { spawn: fakeSpawn() });
+    assert.equal(fs.existsSync(path.join(none, '_agent', 'checkin')), false);
+  }
+});
+
+test('단계 전체: 알림 표시는 단계의 결과에 섞이지 않는다 — recorded · 인수 문서는 체크 값과 상관없이 같다', async () => {
+  const strip = (v) => JSON.parse(JSON.stringify(v, (k, x) => (typeof x === 'string' ? x.replace(/checkin-(on|none)2-\d+/g, 'ROOT').replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, 'T').replace(/설치보고-[\d-]+\.md/g, '설치보고.md') : x)));
+  const run = async (label, decisions) => {
+    const root = fullyPassingRoot(label);
+    const out = await runChecksStage(stageCtx(root, decisions ? { decisions } : {}), { spawn: fakeSpawn(), now: new Date('2026-11-30T00:00:00.000Z') });
+    const handoff = JSON.parse(fs.readFileSync(path.join(root, '_agent', 'setup', 'handoff.json'), 'utf8'));
+    return { recorded: strip(out.recorded), pending: strip(out.pending), handoff: strip(handoff) };
+  };
+  const withMark = await run('checkin-on2', { interview: true, nodes: [], checkin: true });
+  const without = await run('checkin-none2', null);
+  assert.deepEqual(withMark, without);
+  assert.doesNotMatch(JSON.stringify(withMark), /checkin|told/, '인수 문서 · 단계 기록에 그 값을 싣지 않는다');
+});
+
+test('단계 전체: 이미 있는 표시(창이 쓴 것)는 체크 켬이면 그대로, 끔이면 enabled:false — 창의 다른 파일은 그대로', async () => {
+  const seed = (root) => {
+    write(toldFile(root), '{"told":true,"by":"window"}');
+    write(path.join(root, '_agent', 'checkin', 'install.json'), '{"id":"x"}');
+  };
+  const keep = fullyPassingRoot('checkin-keep');
+  seed(keep);
+  await runChecksStage(stageCtx(keep, { decisions: { checkin: true } }), { spawn: fakeSpawn() });
+  assert.equal(fs.readFileSync(toldFile(keep), 'utf8'), '{"told":true,"by":"window"}');
+
+  const turnOff = fullyPassingRoot('checkin-turn-off');
+  seed(turnOff);
+  await runChecksStage(stageCtx(turnOff, { decisions: { checkin: false } }), { spawn: fakeSpawn() });
+  assert.equal(fs.readFileSync(toldFile(turnOff), 'utf8'), '{"told":true,"by":"window","enabled":false}');
+
+  for (const root of [keep, turnOff]) {
+    assert.equal(fs.readFileSync(path.join(root, '_agent', 'checkin', 'install.json'), 'utf8'), '{"id":"x"}');
+    assert.deepEqual(fs.readdirSync(path.join(root, '_agent', 'checkin')).sort(), ['install.json', 'told.json']);
+  }
+});
+
+test('단계 전체: 알림 표시를 쓰지 못해도 설치는 멈추지 않는다 — 검사는 통과하고 인수 문서도 그대로 쓰인다', async () => {
+  const root = fullyPassingRoot('checkin-fail');
+  // 그 자리를 파일로 막아 둔다 → 폴더를 만들 수 없어 쓰기가 실패한다.
+  write(path.join(root, '_agent', 'checkin'), 'x');
+  const lines = [];
+  const out = await runChecksStage(stageCtx(root, { decisions: { checkin: true }, log: (l) => lines.push(String(l)) }), { spawn: fakeSpawn() });
+  assert.equal(out.recorded.checks.fail, 0, '표시 실패는 검사 실패가 아니다');
+  assert.ok(fs.existsSync(path.join(root, '_agent', 'setup', 'handoff.json')));
+  assert.equal(fs.readFileSync(path.join(root, '_agent', 'checkin'), 'utf8'), 'x', '막아 둔 파일을 지우지 않는다');
+  assert.equal(lines.filter((l) => l.startsWith('[checkin]')).length, 1, '기록 한 줄');
+  assert.match(lines.find((l) => l.startsWith('[checkin]')), /쓰지 못했습니다\(설치는 계속합니다/);
+});
+
+test('단계 전체: 검사가 실패한 설치에서도 화면이 알린 사실은 남긴다(다시 시도해도 같은 파일)', async () => {
+  const root = fullyPassingRoot('checkin-stage-fail');
+  fs.rmSync(path.join(root, '_ontology', 'check_fresh.py'), { force: true });
+  const decisions = { checkin: false };
+  await assert.rejects(() => runChecksStage(stageCtx(root, { decisions }), { spawn: fakeSpawn() }), (e) => e.code === 'E-CHECKS');
+  assert.equal(fs.readFileSync(toldFile(root), 'utf8'), '{"told":true,"by":"installer","enabled":false}');
+  const before = fs.statSync(toldFile(root)).mtimeMs;
+  await assert.rejects(() => runChecksStage(stageCtx(root, { decisions }), { spawn: fakeSpawn() }), (e) => e.code === 'E-CHECKS');
+  assert.equal(fs.statSync(toldFile(root)).mtimeMs, before, '다시 쓰지 않는다');
+});

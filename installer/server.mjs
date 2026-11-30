@@ -781,10 +781,22 @@ export function startServer({
       sendJson(res, 409, { ok: false, reason: 'no_choice', message: '구독 선택을 먼저 해 주세요.' });
       return;
     }
-    const decisions = state.decisions ?? readDecisions(root);
+    let decisions = state.decisions ?? readDecisions(root);
     if (!decisions) {
       sendJson(res, 409, { ok: false, reason: 'no_decisions', message: '작업 폴더 구성을 먼저 마쳐 주세요.' });
       return;
+    }
+    // 「하루 한 번 새 판 · 공지 확인」(⑤ 화면의 체크). 화면이 참/거짓을 보냈을 때만 결정 기록에 `checkin` 한 칸을 적는다 —
+    // ⑨ 마무리 단계가 그 칸으로 IRIS 창에 건넬 알림 표시(`_agent\checkin\told.json`)를 남긴다(setup/checkin.mjs).
+    // **값 없이 온 요청(옛 화면 · 무인 설치)은 "켬"이 아니라 "알리지 않음"이다**: 칸을 두지 않고, 앞선 요청이 남긴 칸이 있으면
+    // 지운다(이번에는 알리지 않았으므로). 참/거짓이 아닌 값도 값 없음과 같다. 칸이 달라지지 않으면 파일을 다시 쓰지 않는다.
+    // 저장에 실패해도 확인은 계속한다(이 실행의 엔진은 메모리의 값을 받는다).
+    const checkin = typeof body?.checkin === 'boolean' ? body.checkin : null;
+    if (checkin === null ? Object.hasOwn(decisions, 'checkin') : decisions.checkin !== checkin) {
+      const next = { ...decisions };
+      if (checkin === null) delete next.checkin; else next.checkin = checkin;
+      try { state.decisionsPath = writeDecisions(root, next); } catch (err) { log(`decisions(checkin) write failed: ${String(err?.message ?? err)}`); }
+      decisions = next;
     }
     state.decisions = decisions;
     try {
@@ -823,7 +835,7 @@ export function startServer({
     state.step = 'setup';
     state.setup = initialSetup();
     save();
-    log('summary confirmed -> setup');
+    log(`summary confirmed -> setup (checkin=${checkin === null ? 'not-asked' : checkin})`);
     sendJson(res, 200, { ok: true });
   }));
 

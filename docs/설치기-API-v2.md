@@ -10,7 +10,7 @@
   - `soul.mode`: `"empty"`(없거나 빈 폴더) · `"iris"`(v2 영수증 있는 IRIS) · `"iris-legacy"`(1.x 영수증 — 자료 보존 이어 설치) · `"foreign"`(IRIS가 아닌 자료 — 막음)
   - `precheck`: T10 결과 형태 `{ blockers:[{id,message}], warnings:[{id,message}], info:{}, recorded:{} }`
   - `choice`: `{ subscriptions:["claude"|"chatgpt"…], leadAgent }`
-  - `decisions`: `POST /api/structure`가 저장한 것(아래)
+  - `decisions`: `POST /api/structure`가 저장한 것(아래). `POST /api/summary/confirm` 이 참/거짓을 받았으면 `checkin` 칸이 더해진다(아래 — 없으면 "알리지 않음")
   - `setup`: `{ stage, stages:[{ id, status:"pending"|"running"|"done"|"skipped"|"failed", code, detail }], percent, current, error }` — 9단계 id = `unpack, env, skeleton, structure, venv, adapters, relay, ontology, checks`; `unpack`은 `sub:{ part, done, total }` 하위 진행 포함
   - `online`: `{ stage, net:{ ok, blocked:[host…] }, claude:{ state:"skipped"|"pending"|"downloading"|"done"|"failed", source:"claude.ai"|"npm", code }, documentSkills:{ state:"skipped"|"downloading"|"done"|"pending", code }, logins:{ claude:{ state, cli, relay, reason }, chatgpt:{…} }, relay:{ state, accounts } }` — `logins.*.state`: `not-needed`|`waiting`|`cli-done`|`done`|`failed`; `reason`: `window-closed`|`page-blocked`|`import-failed`; `stage` 는 `net → claude → document-skills → login → relay`
   - `documentSkills`: 허가서상 꾸러미에 못 싣는 클로드 플러그인 하나(설계-v2 13절). Claude 구독을 고른 설치에서만 `claude` 다음에 받고, 못 받아도 설치는 멈추지 않는다(`pending` + 완료 보고의 「남은 일」).
@@ -26,7 +26,10 @@
   - 서버 검증: R ≥1(later면 `R01-나(Me)` 자동), 부모 없는 자식 금지, 같은 부모 아래 nameKo 중복 금지, 윈도 금지 문자 `<>:"/\|?*`·끝 점/공백 금지, 자리표시자 이름(기타·임시·테스트·test·temp·misc) 금지, nameEn은 비울 수 있음(영문·숫자·공백·하이픈만), 번호는 서버가 같은 부모 아래 order 순으로 `01`부터 부여
   - 저장 `decisions.json`: `{ schema:1, createdAt, later, nodes:[{ …입력, code:"R01", folderName:"R01-교사(Teacher)" }], deferred:["S","T","tags", …], nameEnMissing:[folderName…] }`
 - `GET /api/presets` → `installer/ui/presets.json` 내용(화면이 직접 fetch 해도 됨)
-- `POST /api/summary/confirm` → `{ ok }` (choice·decisions 둘 다 있어야 함) → step=setup
+- `POST /api/summary/confirm` 본문 `{ checkin?:boolean }` → `{ ok }` (choice·decisions 둘 다 있어야 함) → step=setup
+  - `checkin` = ⑤ 화면의 「하루 한 번 새 판 · 공지 확인」 체크(`sum-checkin`, 켜진 채로 시작). 참/거짓이 오면 `decisions.json` 에 `checkin` 한 칸으로 적히고(`GET /api/state` 의 `decisions.checkin` · 엔진의 `ctx.decisions.checkin`), ⑨ 마무리 단계가 그 값으로 `<설치 폴더>\_agent\checkin\told.json` = `{"told":true,"by":"installer","enabled":true|false}` 을 남긴다(`installer/setup/checkin.mjs` — IRIS 창이 읽는 알림 표시. 설치기는 아무것도 보내지 않는다).
+  - **값 없이 온 요청(옛 화면 · 무인 설치)은 "켬"이 아니라 "알리지 않음"이다** — `checkin` 칸을 두지 않고(앞선 요청이 남긴 칸이 있으면 지운다) 표시 파일도 쓰지 않는다(창이 스스로 알린다). 참/거짓이 아닌 값도 값 없음과 같다. 응답 · 영수증 · 인수 문서는 이 값과 상관없이 같다.
+  - 표시 파일 규칙: 이미 `told.json` 이 있으면 덮어쓰지 않는다. 다만 체크를 **끈** 설치는 그 파일의 `enabled` 만 `false` 로 고친다(다른 칸은 그대로). 같은 폴더의 `install.json` · `sent.json` · `notices.json`(창의 것)은 만들지도 고치지도 지우지도 않는다. 쓰기에 실패해도 설치는 계속된다(기록 한 줄).
 - `POST /api/setup/start` → 202 `{ ok, running:true }` · `GET /api/setup/progress` → `setup` 객체 · `POST /api/setup/retry` → 실패 단계부터 재시작
 - `POST /api/online/start` → 인터넷 확인·(Claude 선택 시) Claude Code + document-skills 내려받기 시작 · `GET /api/online/status` → `online` 객체 · `POST /api/online/login` 본문 `{ provider }` → 로그인 창 띄움 · `POST /api/online/login/retry` 본문 `{ provider }` · `POST /api/online/relay` → 중계기 시작·확인
 - **1년 열쇠 받기(권장 카드, 2.0.66)** — 받는 것은 **IRIS 창 세션용 1년 열쇠 하나**다(IRIS 창 설정 → 계정 · 보안의 「1년 열쇠 받기」와 같은 도구 · 같은 길). 중계기 설정(계정 줄)은 쓰지 않는다. Claude 로그인이 **끝난 뒤**(`logins.claude.state:"done"` = 중계기에 계정이 들어간 뒤) 사람이 누를 때만 움직인다. 누르지 않으면 서버는 어떤 파일도 쓰지 않고(조회는 읽기만 · 기록 없음), 이 카드의 상태는 `step` · 완료 판정(`setupAllDone` · `onlineDone` · 재실행 판정)에 쓰이지 않는다.

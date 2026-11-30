@@ -276,6 +276,12 @@ details pre { font-family: var(--mono); font-size: 12px; white-space: pre-wrap; 
         <pre class="tree" id="summary-tree"></pre>
       </div>
       <p class="sub" style="margin-top:10px">폴더 아이콘은 IRIS 기본 별밭 아이콘으로 정해져 있습니다(고를 것 없음).</p>
+      <label class="pick" style="margin:14px 0 0"><input type="checkbox" id="sum-checkin" checked><span><b>하루 한 번 새 판 · 공지 확인</b>
+        <span class="sub">하루에 한 번 새 판과 공지가 있는지 확인합니다.</span>
+        <span class="sub">공지를 확인할 때 무작위 설치 번호와 지금 쓰는 판 번호만 IRIS 서버로 보냅니다(이 판에 맞는 안내를 받고, IRIS가 몇 대에서 쓰이는지 세는 데 씁니다).</span>
+        <span class="sub">대화 · 파일 · 폴더 이름 · 계정에 관한 것은 아무것도 보내지 않습니다.</span>
+        <span class="sub">지금 끄거나 나중에 설정 → 업데이트·정보에서 끌 수 있습니다.</span>
+      </span></label>
       <div id="summary-note"></div>
       <div class="acts">
         <button class="ghost" id="btn-back-summary">이전</button>
@@ -1063,7 +1069,9 @@ $('btn-summary').onclick = async () => {
   $('btn-summary').disabled = true;
   note('summary-note', '');
   try {
-    const confirm = await api('/api/summary/confirm', {});
+    // 「하루 한 번 새 판 · 공지 확인」 체크 값을 함께 보낸다(참/거짓). 서버가 결정 기록에 적고, 설치 마지막 단계가
+    // 그 값으로 IRIS 창에 건넬 알림 표시를 남긴다. 값 없이 온 요청은 서버가 "알리지 않음"으로 본다.
+    const confirm = await api('/api/summary/confirm', { checkin: $('sum-checkin').checked });
     if (!confirm.body || confirm.body.ok === false) {
       note('summary-note', esc((confirm.body && confirm.body.message) || '아직 시작할 수 없습니다. 「이전」으로 돌아가 구독과 폴더를 확인해 주세요.'), 'bad');
       return;
@@ -1895,6 +1903,8 @@ async function restore() {
   if (st.precheck) renderPrecheck(st.precheck);
   renderStructure();
   renderSummary(st.decisions);
+  // ⑤ 의 「하루 한 번 새 판 · 공지 확인」 체크는 켜진 채로 시작한다. 앞서 끄고 확인한 기록이 있을 때만 끈 채로 되살린다.
+  if (st.decisions && st.decisions.checkin === false) $('sum-checkin').checked = false;
 
   const target = STEPS.indexOf(st.step) >= 0 ? st.step : 'precheck';
   show(target);

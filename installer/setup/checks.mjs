@@ -24,6 +24,7 @@ import { CODEX_STALE_PROXY_KEYS, CODEX_PROVIDER_ID, CODEX_RELAY_BASE_URL } from 
 import { SETUP_STAGE_IDS, receiptPath } from '../lib/receipt.mjs';
 import { writeHandoff, copyInstallerProgram } from './handoff.mjs';
 import { writeReport, writeDiagnostics, reportPath, diagnosticsPath } from './report.mjs';
+import { writeCheckinTold } from './checkin.mjs';
 
 const path = nodePath;
 
@@ -1265,6 +1266,11 @@ export async function run(ctx, opts = {}) {
     failed: common.failed,
     now,
   }));
+
+  // 「하루 한 번 새 판 · 공지 확인」을 설치 화면이 알렸으면 그 표시를 IRIS 창에 남긴다(`_agent\checkin\told.json`).
+  // 인수 문서와는 별개의 파일이고, 단계의 결과(recorded · 영수증 · 인수 문서 · 통과/실패)에 섞지 않는다 — 결과는 기록 한 줄뿐이다.
+  // 화면이 묻지 않은 설치(결정 기록에 `checkin` 이 없음)에서는 쓰지 않고, 쓰다 실패해도 설치는 계속된다(창이 스스로 알린다).
+  safely(log, '새 판 · 공지 확인 알림 표시', () => writeCheckinTold(ctx, { log }));
 
   const recorded = {
     checks: summary,
