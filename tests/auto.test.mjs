@@ -1106,6 +1106,39 @@ test('auto (2.0.66): the last event carries doctorShortcut only when the receipt
   }
 });
 
+// 2.0.69 (2026-12-02 decision: the door to IRIS Doctor is the Start menu; no desktop shortcut for new installs, an existing one is left alone).
+// The update-done note picks its hint from these two keys, so each must say only what is true right now.
+test('auto (2.0.69): the last event carries doctorStartMenu when the Start menu shortcut is recorded AND there, and doctorShortcut only for a desktop one that is still there', async () => {
+  const dir = path.join(tmp, 'doctor-lnk-269');
+  const menu = path.join(dir, 'p', 'IRIS Doctor.lnk');
+  const desk = path.join(dir, 'd', 'IRIS Doctor.lnk');
+  for (const f of [menu, desk]) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, 'lnk'); }
+  const gone = path.join(dir, 'gone', 'IRIS Doctor.lnk');
+  const cases = [
+    // a new 2.0.69 install, then an update: Start menu only
+    ['new', { status: 'kept', desktop: { ok: false, path: null, absent: true }, startMenu: { ok: true, path: menu, kept: true } }, { doctorStartMenu: true }],
+    // installed by 2.0.66-2.0.68 and the person kept the desktop one: both keys
+    ['old-kept', { status: 'kept', desktop: { ok: true, path: desk, kept: true }, startMenu: { ok: true, path: menu, kept: true } }, { doctorStartMenu: true, doctorShortcut: true }],
+    // installed by 2.0.66-2.0.68 and the person deleted the desktop one: it is not claimed (and nothing recreates it)
+    ['old-deleted', { status: 'kept', desktop: { ok: false, path: null, absent: true }, startMenu: { ok: true, path: menu, kept: true } }, { doctorStartMenu: true }],
+    // the Start menu one was deleted since: not claimed either
+    ['menu-gone', { status: 'created', desktop: { ok: false, path: null, absent: true }, startMenu: { ok: true, path: gone } }, {}],
+    // the Start menu place failed on a PC that still has the old desktop one
+    ['desktop-only', { status: 'partial', desktop: { ok: true, path: desk, kept: true }, startMenu: { ok: false, path: null, cause: 'x' } }, { doctorShortcut: true }],
+  ];
+  for (const [label, doctorShortcut, want] of cases) {
+    const r = priorReceipt({ version: '1.9.0' });
+    r.setup.relay.recorded = { doctorShortcut };
+    const run = await runUpdate(`menu-${label}`, { receipt: r, doctorPrepareFn: async () => ({ called: false, why: 'no-doctor' }) });
+    const last = run.frames.find((f) => f.done);
+    const got = {};
+    for (const k of ['doctorStartMenu', 'doctorShortcut']) if (k in last) got[k] = last[k];
+    assert.deepEqual(got, want, label);
+  }
+  assert.ok(fs.existsSync(desk) && fs.existsSync(menu), 'the update neither deletes nor moves the stand-in shortcuts');
+  assert.ok(!fs.existsSync(gone), 'and does not create one at a recorded place that is empty');
+});
+
 // ---------------------------------------------------------------------------
 // 2.0.66 — the update must start exactly once.
 //

@@ -1301,7 +1301,12 @@ export function startServer({
     } catch { /* 읽지 못하면 둘 다 "없다" */ }
     return out;
   }
-  const doctorShortcutMade = (root) => doctorShortcutsNow(root).desktop;
+  // 마지막 방송에 실을 칸(2.0.69): 입구는 시작 메뉴다 — `doctorStartMenu` 가 참이면 화면이 "윈도우 키 → IRIS Doctor" 안내를 덧붙인다.
+  // `doctorShortcut`(바탕화면, 2.0.66 부터의 칸 이름 그대로)은 옛 판이 만든 것이 지금도 있을 때만 참이고, 시작 메뉴에 없을 때의 안내에만 쓰인다.
+  const doctorShortcutFlags = (root) => {
+    const now = doctorShortcutsNow(root);
+    return { ...(now.desktop ? { doctorShortcut: true } : {}), ...(now.startMenu ? { doctorStartMenu: true } : {}) };
+  };
 
   routes.set('POST /api/online/relay', withBody(async (body, req, res) => {
     if (!requireLocated(res)) return;
@@ -1531,7 +1536,7 @@ export function startServer({
     const pendingCapabilities = handoff?.pendingCapabilities ?? state.setup?.pending ?? [];
     state.report = { markdownPath, handoffPath: handoff ? path.join(setupDir, 'handoff.json') : null, pendingCapabilities };
     save();
-    // 2.0.66: 완료 화면이 "IRIS 가 열리지 않을 때는 바탕화면의 「IRIS Doctor」"를 안내해도 되는가(바로가기가 실제로 있을 때만 참).
+    // 2.0.66: 완료 화면이 "IRIS 가 열리지 않을 때는 「IRIS Doctor」"를 안내해도 되는가(바로가기가 실제로 있을 때만 참 — 2.0.69 부터 입구는 시작 메뉴).
     // 인수 문서(handoff.json)에는 싣지 않는다 — 화면 안내용 칸이다. 바탕화면과 시작 메뉴를 각각 답한다(지금 있는 것만 참).
     const doctorLnk = doctorShortcutsNow(root);
     sendJson(res, 200, { ok: true, markdown, handoff, pendingCapabilities, doctor: { desktopShortcut: doctorLnk.desktop, startMenuShortcut: doctorLnk.startMenu } });
@@ -1849,8 +1854,8 @@ export function startServer({
       };
       state.step = 'done';
       save();
-      // 마지막 방송에 한 칸(참일 때만): 「IRIS Doctor」 바탕화면 바로가기가 있으면 화면이 그 안내 한 줄을 덧붙인다.
-      pushEvent({ part: null, pct: 100, skipped: false, status: 'done', error: null, done: true, ...(doctorShortcutMade(root) ? { doctorShortcut: true } : {}) });
+      // 마지막 방송에 칸 둘(참일 때만): 「IRIS Doctor」 바로가기가 시작 메뉴 · 바탕화면에 지금 있는가 — 화면이 그 답대로 안내 한 줄을 덧붙인다.
+      pushEvent({ part: null, pct: 100, skipped: false, status: 'done', error: null, done: true, ...doctorShortcutFlags(root) });
     } catch (err) {
       failAuto('setup', err?.code ?? 'install_failed', String(err?.message ?? err));
     } finally {

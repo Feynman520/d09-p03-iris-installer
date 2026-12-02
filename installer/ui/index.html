@@ -193,7 +193,7 @@ details pre { font-family: var(--mono); font-size: 12px; white-space: pre-wrap; 
   <section class="card" id="card-locate" hidden>
     <div class="card-head"><span class="mark">②</span><h2>설치 위치</h2><span class="badge" id="badge-locate">대기</span></div>
     <div class="card-body">
-      <p class="hint">모든 것은 <code>C:\IRIS</code> 폴더 하나에 들어갑니다. 바탕화면에는 「IRIS」 바로가기와, IRIS가 열리지 않을 때 쓰는 「IRIS Doctor」 바로가기만 만듭니다. 정할 것은 없고, 그 자리를 쓸 수 있는지만 확인합니다.</p>
+      <p class="hint">모든 것은 <code>C:\IRIS</code> 폴더 하나에 들어갑니다. 바탕화면에는 「IRIS」 바로가기 하나만 만듭니다. IRIS가 열리지 않을 때 쓰는 「IRIS Doctor」는 시작 메뉴에 둡니다. 정할 것은 없고, 그 자리를 쓸 수 있는지만 확인합니다.</p>
       <div id="locate-note"></div>
       <div class="acts">
         <button class="ghost" id="btn-locate" hidden>다시 확인</button>
@@ -1694,8 +1694,12 @@ const PENDING_WHY = {
   claude: 'Claude 구독을 고르지 않아 <b>Claude Code</b>는 깔지 않았습니다. 나중에 구독을 더하면 로그인만 하면 됩니다.',
 };
 
-// 「IRIS Doctor」 안내 한 줄(2.0.66) — 바탕화면 바로가기가 실제로 만들어졌을 때만 보인다(완료 보고 · 업데이트 완료 둘 다 같은 글).
-const DOCTOR_HINT = 'IRIS가 열리지 않을 때는 바탕화면의 「IRIS Doctor」를 여세요. 복구용 계정은 거기서 연결합니다.';
+// 「IRIS Doctor」 안내 한 줄(2.0.66) — 바로가기가 실제로 있을 때만 보인다(완료 보고 · 업데이트 완료 둘 다 같은 글).
+// 2.0.69(2026-12-02 사용자 결정): 입구는 시작 메뉴다 — 바탕화면에는 만들지 않는다. 시작 메뉴에 있으면 그 안내,
+// 시작 메뉴에는 없고 옛 판이 만든 바탕화면 것만 남아 있으면 바탕화면 안내, 둘 다 없으면 안내하지 않는다.
+const DOCTOR_HINT = 'IRIS가 열리지 않을 때는 키보드의 윈도우 키를 누르고 IRIS Doctor 라고 쳐서 여세요. 복구용 계정은 거기서 연결합니다.';
+const DOCTOR_HINT_DESKTOP = 'IRIS가 열리지 않을 때는 바탕화면의 「IRIS Doctor」를 여세요. 복구용 계정은 거기서 연결합니다.';
+function doctorHint(startMenu, desktop) { return startMenu ? DOCTOR_HINT : desktop ? DOCTOR_HINT_DESKTOP : ''; }
 
 async function loadReport() {
   drawBar(100);
@@ -1709,7 +1713,7 @@ async function loadReport() {
 
   const li = (arr) => '<ul>' + arr.map((x) => '<li>' + (typeof x === 'string' ? esc(x) : esc(JSON.stringify(x))) + '</li>').join('') + '</ul>';
   // 「IRIS Doctor」 바로가기: 바탕화면과 시작 메뉴를 **각각** 사실대로 말한다(서버가 "기록에 있고 지금도 그 파일이 있다"일 때만 참).
-  // "시작 메뉴에도 …"는 둘 다 있을 때만 · 시작 메뉴에만 있으면 그렇게만 · 안내 한 줄(DOCTOR_HINT)은 바탕화면에 있을 때만.
+  // "시작 메뉴에도 …"는 둘 다 있을 때만 · 시작 메뉴에만 있으면 그렇게만(2.0.69 부터 새 설치는 늘 이쪽) · 안내 한 줄은 doctorHint 가 고른다.
   const doctorLnk = !!(rep.doctor && rep.doctor.desktopShortcut === true);
   const doctorMenu = !!(rep.doctor && rep.doctor.startMenuShortcut === true);
   const madeOnDesktop = doctorLnk
@@ -1736,7 +1740,7 @@ async function loadReport() {
     (missing.length ? '<p class="sub">영어 이름을 비워 둔 폴더 ' + missing.length + '칸은 비서가 첫 대화에서 채우자고 제안할 것입니다.</p>' : '') +
     '<h3>5. 이제 하실 일</h3>' +
     '<p>아래 <b>「IRIS 열기」</b>를 누르세요. 창이 열리면 비서가 먼저 인사하고 무엇부터 할지 물어봅니다. 그다음부터는 바탕화면의 「IRIS」 아이콘을 두 번 누르면 됩니다. 이 브라우저 탭은 닫으셔도 됩니다.</p>' +
-    (doctorLnk ? '<p class="sub">' + DOCTOR_HINT + '</p>' : '') +
+    (doctorHint(doctorMenu, doctorLnk) ? '<p class="sub">' + doctorHint(doctorMenu, doctorLnk) + '</p>' : '') +
     (rep.markdown ? '<details><summary>설치 기록 전문 보기' + (rep.markdownPath ? ' (' + esc(rep.markdownPath) + ')' : '') + '</summary><pre>' + esc(rep.markdown) + '</pre></details>' : '');
 
   // 2.0.66: 1년 열쇠 — 완료 보고의 한 줄과 그 아래 카드(#longkey-done). 받지 않아도 이 화면은 "설치를 마쳤습니다" 그대로다.
@@ -1806,7 +1810,7 @@ function watchAuto() {
       autoSource.close(); autoSource = null;
       badge('auto', '완료', 'done');
       $('btn-auto-retry').hidden = true;
-      note('auto-note', bar20(100) + '<div class="note ok">업데이트가 끝났습니다. IRIS 창을 엽니다.<br>이 브라우저 탭은 이제 닫으셔도 됩니다.' + (e.doctorShortcut === true ? '<br>' + DOCTOR_HINT : '') + '</div>');
+      note('auto-note', bar20(100) + '<div class="note ok">업데이트가 끝났습니다. IRIS 창을 엽니다.<br>이 브라우저 탭은 이제 닫으셔도 됩니다.' + (doctorHint(e.doctorStartMenu === true, e.doctorShortcut === true) ? '<br>' + doctorHint(e.doctorStartMenu === true, e.doctorShortcut === true) : '') + '</div>');
     }
   };
   setTimeout(() => {

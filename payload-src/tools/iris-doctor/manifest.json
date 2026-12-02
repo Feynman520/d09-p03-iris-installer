@@ -1,6 +1,6 @@
 {
   "name": "iris-doctor",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "files": [
     {
       "path": "IRIS Doctor.cmd",
@@ -14,8 +14,8 @@
     },
     {
       "path": "guide/stopped.ko.txt",
-      "sha256": "71a7f6d351daa672dac4c61c4eb05c3d78b5f865b099e0cf5349001398f1facb",
-      "size": 450
+      "sha256": "4b8fe3d7710bfebbac0b99d97814adf20083a0e8a5ef48322a05a346cd9043f9",
+      "size": 451
     },
     {
       "path": "iris-doctor.mjs",
@@ -54,7 +54,7 @@
     },
     {
       "path": "lib/diagnose.mjs",
-      "sha256": "152c623028f4eaf8321d4d3122024973f83482e4b86b0d53519e05d07e1449d3",
+      "sha256": "529f28ef1a6d823b28da10e1633aa0259087ca9c2099ab5e7381e0a552198cc0",
       "size": 4153
     },
     {
@@ -89,8 +89,8 @@
     },
     {
       "path": "lib/open.mjs",
-      "sha256": "0661ab91139461751fc1e1fcc83dac0f9c8947757136ff3a786cb8991482aefb",
-      "size": 4629
+      "sha256": "6be506542b25f5bda0cf8011891a05429f869516f1c46286e535fea957b3b360",
+      "size": 4704
     },
     {
       "path": "lib/plain.mjs",

@@ -19,9 +19,11 @@
 // 바탕화면 바로가기 하나가 이 설치기가 `C:\IRIS` 밖에 만드는 유일한 물건이다
 // (계약 v2 "예외 허용"). 연습 실행(`IRIS_INSTALLER_NO_USER_ENV=1`)에서는 그것도
 // 만들지 않고 기록만 남긴다.
-// 2.0.66 부터 바깥의 물건은 셋이다: 위의 「IRIS」 바로가기에 더해 「IRIS Doctor」 바로가기 둘(바탕화면 · 시작 메뉴
-// 프로그램 폴더 — IRIS 가 먹통일 때 여는 복구 도구의 입구, ③-2). 같은 규칙을 따른다: 연습 실행에서는 만들지 않고,
-// 만든 경로는 기록에 남겨 설치 검사 6 이 그 정확한 둘만 허용한다.
+// 2.0.66 부터 바깥에 「IRIS Doctor」 바로가기가 더해졌다(IRIS 가 먹통일 때 여는 복구 도구의 입구, ③-2).
+// 2.0.66 ~ 2.0.68 은 둘(바탕화면 · 시작 메뉴 프로그램 폴더)을 만들었고, 2.0.69(2026-12-02 사용자 결정)부터는
+// 시작 메뉴 하나만 만든다 — 바탕화면 쪽은 옛 판이 만든 것이 있으면 읽기만 하고 그대로 둔다.
+// 같은 규칙을 따른다: 연습 실행에서는 만들지 않고, 만든(또는 그대로 둔) 경로는 기록에 남겨 설치 검사 6 이
+// 그 정확한 두 자리만 허용한다(허용은 옛 PC 를 위해 둘 그대로다).
 //
 // ── 덮어쓰지 않는다 ──────────────────────────────────────────────────────
 // 이미 있는 `.cmd` 의 내용이 우리가 쓰려는 것과 **다르면** 덮지 않고 옆에
@@ -259,8 +261,12 @@ export async function run(ctx) {
   }
 
   // ── ③-2 「IRIS Doctor」 바로가기(2.0.66) ───────────────────────────────
-  // IRIS 가 먹통일 때 여는 복구 도구라 입구가 IRIS 창에 기대면 안 된다 — 바탕화면과 시작 메뉴에 바로가기를 둔다
+  // IRIS 가 먹통일 때 여는 복구 도구라 입구가 IRIS 창에 기대면 안 된다 — 시작 메뉴에 바로가기를 둔다
   // (`<이름> Doctor.lnk`, 대상 = cmd.exe · 인자 = /d /c ""<시작 파일>"" · 시작 위치 = 설치 폴더 밖).
+  // 2.0.69(2026-12-02 사용자 결정 "바탕화면 바로가기 Doctor 는 필요없음 · 이미 깔린 사람은 그대로 둠"):
+  //   · 바탕화면에는 **만들지 않는다**. 2.0.66 ~ 2.0.68 이 만들어 둔 이 설치의 것이 있으면 읽기만 하고 그대로 둔다(기록은 `kept`).
+  //   · 없으면(새 설치 · 그 사람이 지움) 만들지 않는다 — 기록은 `absent`. 바탕화면 쪽은 실패도 「대기 기능」도 만들지 않는다.
+  //   · 단계의 성패(`d.ok`)는 시작 메뉴 자리 하나로 정한다.
   // 실행기를 만들지 않는다: 시작 파일은 Doctor 부품 안에 있다(⑤-1 풀기가 놓았다). 여기서 Doctor 를 **실행하지도 않는다**.
   //   · 부품이 없으면(시작 파일 없음) 만들지 않는다 — 이번 판 잠금표에 있는 부품인데 없을 때만 「대기 기능」에 한 줄.
   //   · 연습 실행(IRIS_INSTALLER_NO_USER_ENV=1)에서는 건너뛴다(바탕화면 · 시작 메뉴 무접촉).
@@ -294,12 +300,15 @@ export async function run(ctx) {
     // 자리마다 넷 가운데 하나다(handoff.mjs writeDoctorShortcut): created 새로 만듦 · kept 이미 이 설치의 것이라 쓰지 않음 ·
     // foreign 같은 이름의 **다른 것**(사용자가 만든 것 · 다른 설치본)이 있어 그대로 둠 · failed 만들지 못함.
     // foreign 의 경로는 기록하지 않는다 — 거기 있는 것은 우리 것이 아니다(삭제기도 지우지 않는다).
+    // (2.0.69) 바탕화면 자리는 kept(옛 판이 만든 이 설치의 것이 그대로 있음) 아니면 absent(우리 것 없음 · 만들지 않음) 둘뿐이다.
     const one = (where) => {
       const s = by(where);
       if (s.ok) return { ok: true, path: s.path, ...(s.status === 'kept' ? { kept: true } : {}) };
+      if (s.status === 'absent') return { ok: false, path: null, absent: true };
       return { ok: false, path: null, ...(s.status === 'foreign' ? { foreign: true } : {}), cause: s.detail ?? null };
     };
-    const allKept = d.ok && (d.shortcuts ?? []).every((s) => s.status === 'kept');
+    // "아무것도 쓰지 않았다" = 있는 자리가 전부 kept(바탕화면이 absent 인 것은 쓴 것이 아니다).
+    const allKept = d.ok && (d.shortcuts ?? []).filter((s) => s.status !== 'absent').every((s) => s.status === 'kept');
     recorded.doctorShortcut = {
       status: d.ok ? (allKept ? 'kept' : 'created') : (made > 0 ? 'partial' : 'failed'),
       desktop: one('desktop'),
@@ -313,8 +322,8 @@ export async function run(ctx) {
           ? '같은 이름의 다른 바로가기가 이미 있어 그대로 두었습니다(덮어쓰지 않습니다 — 설치 폴더의 IRIS Doctor 시작 파일은 그대로 씁니다)'
           : '바로가기를 만들지 못했습니다(설치 폴더의 IRIS Doctor 시작 파일은 그대로 씁니다)',
       });
-      const say = (where) => { const s = by(where); return s.ok ? (s.status ?? 'ok') : (s.status === 'foreign' ? 'foreign(left as it is)' : s.detail); };
-      log(`[relay] IRIS Doctor 바로가기 ${made}/2 — 바탕화면: ${say('desktop')} · 시작 메뉴: ${say('startmenu')}`);
+      const say = (where) => { const s = by(where); return s.ok ? (s.status ?? 'ok') : (s.status === 'foreign' ? 'foreign(left as it is)' : s.status === 'absent' ? 'absent(not made)' : s.detail); };
+      log(`[relay] IRIS Doctor 바로가기 — 시작 메뉴: ${say('startmenu')} · 바탕화면(만들지 않는 자리): ${say('desktop')}`);
     }
   }
 

@@ -13,8 +13,10 @@
 //             ok = 승인 대기 → 받음(기본) · fail = 시간 초과 · wait = 승인 대기에서 멈춤 · none = 카드 없음
 //             카드는 Claude 로그인이 끝난 뒤에만 보인다(ChatGPT 만 고르면 없다). 가짜라 아무것도 받지 않고 쓰지 않는다.
 //   --agy-key    Antigravity 열쇠가 열린 PC 의 화면(2.0.67): 잠긴 줄의 설명만 바뀐다 — 이 판에서는 그 PC 에서도 고를 수 없다
-//   --no-doctor-shortcut   「IRIS Doctor」 바로가기를 만들지 못한 설치의 완료 화면
-//   --no-doctor-startmenu  「IRIS Doctor」 바로가기가 바탕화면에만 있는 설치의 완료 화면
+//   (깃발 없음)            새 설치(2.0.69 부터) — 「IRIS Doctor」 바로가기가 시작 메뉴에만 있는 완료 화면
+//   --doctor-desktop       옛 판(2.0.66 ~ 2.0.68)이 만든 바탕화면 바로가기가 남아 있는 PC 의 완료 화면
+//   --no-doctor-shortcut   「IRIS Doctor」 바로가기를 만들지 못한 설치의 완료 화면(어디에도 없음)
+//   --no-doctor-startmenu  시작 메뉴 것이 없는 완료 화면(--doctor-desktop 과 함께면 바탕화면에만 있는 경우)
 
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -323,10 +325,10 @@ const server = createServer(async (req, res) => {
               : { state: 'not-received', expiresAt: null, howTo: '설정 → 계정 · 보안 → 1년 열쇠 받기' },
         },
         pendingCapabilities: ['edge', 'office'],
-        // 2.0.66: 「IRIS Doctor」 바탕화면 바로가기가 만들어졌는가 — 참이면 완료 화면에 "IRIS가 열리지 않을 때는…" 한 줄이 보인다.
-        // --no-doctor-shortcut 으로 못 만든 경우(그 줄이 없고 "바로가기 하나뿐"으로 나오는 화면)를 본다.
-        // --no-doctor-startmenu 는 시작 메뉴 것만 없는 경우("시작 메뉴에도 있습니다"가 빠진 화면).
-        doctor: { desktopShortcut: !flag('no-doctor-shortcut'), startMenuShortcut: !flag('no-doctor-shortcut') && !flag('no-doctor-startmenu') },
+        // 「IRIS Doctor」 바로가기가 지금 있는가(2.0.69 — 입구는 시작 메뉴, 바탕화면에는 만들지 않는다).
+        // 깃발 없음 = 새 설치(시작 메뉴에만) · --doctor-desktop = 옛 판의 바탕화면 것이 남은 PC ·
+        // --no-doctor-shortcut = 어디에도 없음(안내 줄 없음) · --no-doctor-startmenu = 시작 메뉴 것 없음.
+        doctor: { desktopShortcut: flag('doctor-desktop') && !flag('no-doctor-shortcut'), startMenuShortcut: !flag('no-doctor-shortcut') && !flag('no-doctor-startmenu') },
       });
     }
 

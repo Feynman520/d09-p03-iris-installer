@@ -215,10 +215,11 @@ export async function writeFaceLauncher(root, name, { desktopDir = null, runPs =
 // ---------------------------------------------------------------------------
 
 // IRIS Doctor is what a user opens when IRIS itself is stuck, so its door must
-// not depend on the IRIS window: a desktop shortcut and a Start menu shortcut,
-// both named "<name> Doctor" ("IRIS Doctor" on a real install -- the IRIS
-// window and Doctor's own guide text already say "the IRIS Doctor shortcut on
-// the desktop or in the Start menu").
+// not depend on the IRIS window: a Start menu shortcut named "<name> Doctor"
+// ("IRIS Doctor" on a real install). 2.0.66 - 2.0.68 also put one on the
+// desktop; from 2.0.69 the desktop one is no longer made (2026-12-02 user
+// decision -- the desktop holds the "IRIS" shortcut alone, as fixed on
+// 2026-09-13). A desktop shortcut an earlier version made is left where it is.
 //
 // Shape (fixed by the Doctor start file, which is tested with exactly this):
 //   target     %SystemRoot%\System32\cmd.exe
@@ -243,7 +244,16 @@ export function doctorShortcutArguments(startFile) { return `/d /c ""${startFile
  *              'foreign'  a shortcut of that name is there and opens something else (the user's own,
  *                         or another install's Doctor) -- left exactly as it is, never overwritten
  *              'failed'   it could not be made
- *      ok = created or kept.
+ *              'absent'   (desktop only, 2.0.69) nothing of ours is there and nothing was made
+ *      ok (of one place) = created or kept. ok (of the whole) = the Start menu place is ok.
+ *
+ * 2.0.69 (2026-12-02 user decision "the desktop Doctor shortcut is not needed"): the door is the
+ * Start menu shortcut alone. The desktop is only LOOKED AT, never written:
+ *   - a desktop shortcut of this install that an earlier version (2.0.66 - 2.0.68) made is left
+ *     exactly as it is and reported 'kept' (the user said: PCs that already have it keep it);
+ *   - when there is none -- a new install, or the user deleted it -- none is made ('absent');
+ *   - a shortcut of that name that opens something else is not ours and not our business ('absent').
+ * Nothing on the desktop can fail the step or raise a pending line any more.
  *
  * "This install's" is judged the way the uninstaller judges it (installer\uninstall.ps1
  * Test-DoctorLnk): the normalized target is %SystemRoot%\System32\cmd.exe AND the arguments are
@@ -291,6 +301,21 @@ export async function writeDoctorShortcut(root, name, { desktopDir = null, start
     '    }',
     `} catch { Write-Output ('FAIL|${where}|' + $_.Exception.Message) }`,
   ];
+  // The desktop is look-only (2.0.69): this block has NO branch that creates, saves or deletes.
+  // KEPT = a shortcut of that name is there and opens this install's Doctor (an earlier version made
+  // it; it stays). NONE = everything else: nothing there, something foreign, or the folder could not
+  // be asked -- in none of these is anything of ours on the desktop, and none is made.
+  const look = (where, dirExpr) => [
+    'try {',
+    `    $dir = ${dirExpr}`,
+    '    $mine = $false; $lnk = $null',
+    `    if ($dir) { $lnk = Join-Path $dir ${psQuote(lnkName)} }`,
+    '    if ($lnk -and (Test-Path -LiteralPath $lnk)) {',
+    '      try { $old = $shell.CreateShortcut($lnk); $mine = (Test-Mine ([string]$old.TargetPath) ([string]$old.Arguments)) } catch { $mine = $false }',
+    '    }',
+    `    if ($mine) { Write-Output ('KEPT|${where}|' + $lnk) } else { Write-Output 'NONE|${where}|' }`,
+    `} catch { Write-Output 'NONE|${where}|' }`,
+  ];
   const script = [
     '$ErrorActionPreference = \'Stop\'',
     '[Console]::OutputEncoding = [Text.Encoding]::UTF8',
@@ -309,8 +334,8 @@ export async function writeDoctorShortcut(root, name, { desktopDir = null, start
     '  } catch { return $false }',
     '}',
     '$shell = New-Object -ComObject WScript.Shell',
-    ...place('desktop', desktopDir ? psQuote(desktopDir) : '[Environment]::GetFolderPath(\'Desktop\')'),
-    ...place('startmenu', startMenuDir ? psQuote(startMenuDir) : '[Environment]::GetFolderPath(\'Programs\')'),
+    ...look('desktop', desktopDir ? psQuote(desktopDir) : '[Environment]::GetFolderPath(\'Desktop\')'),
+    ...place('startmenu',startMenuDir ? psQuote(startMenuDir) : '[Environment]::GetFolderPath(\'Programs\')'),
   ].join('\n');
 
   const found = new Map();
@@ -318,7 +343,7 @@ export async function writeDoctorShortcut(root, name, { desktopDir = null, start
   try {
     const r = await runPs(script);
     for (const line of String(r?.out ?? '').split(/\r?\n/)) {
-      const m = /^(OK|KEPT|FOREIGN|FAIL)\|(desktop|startmenu)\|(.*)$/.exec(line.trim());
+      const m = /^(OK|KEPT|FOREIGN|FAIL|NONE)\|(desktop|startmenu)\|(.*)$/.exec(line.trim());
       if (m) found.set(m[2], { word: m[1], text: m[3].trim() });
     }
     if (r?.code !== 0) failure = String(r?.err || r?.out || `powershell exit ${r?.code}`).trim();
@@ -327,13 +352,20 @@ export async function writeDoctorShortcut(root, name, { desktopDir = null, start
   }
   const shortcuts = ['desktop', 'startmenu'].map((where) => {
     const hit = found.get(where);
+    if (where === 'desktop') {
+      // Look-only: 'kept' needs the script's own word AND a path; anything else (NONE, no answer, a
+      // word this place cannot produce) is 'absent'. The desktop never fails and never is 'created'.
+      if (hit?.word === 'KEPT' && hit.text) return { where, ok: true, status: 'kept', path: hit.text, detail: null };
+      return { where, ok: false, status: 'absent', path: null, detail: null };
+    }
     if (hit?.word === 'OK') return { where, ok: true, status: 'created', path: hit.text, detail: null };
     if (hit?.word === 'KEPT') return { where, ok: true, status: 'kept', path: hit.text, detail: null };
     // A foreign shortcut's path is not reported as ours: nothing of ours is there.
     if (hit?.word === 'FOREIGN') return { where, ok: false, status: 'foreign', path: null, detail: 'a shortcut of that name is already there and opens something else; it was left as it is' };
     return { where, ok: false, status: 'failed', path: null, detail: hit?.text || failure || 'no answer from PowerShell' };
   });
-  return { present: true, startFile, ok: shortcuts.every((s) => s.ok), shortcuts };
+  // The whole is ok when the door is there: the Start menu place. The desktop does not count.
+  return { present: true, startFile, ok: shortcuts.some((s) => s.where === 'startmenu' && s.ok), shortcuts };
 }
 
 // ---------------------------------------------------------------------------

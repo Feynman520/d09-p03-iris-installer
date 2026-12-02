@@ -195,16 +195,30 @@ test('ui/mock-server.mjs: 127.0.0.1에만 귀를 열고, 화면 파일만 내준
   assert.ok(!src.includes('TeamClaude'));
 });
 
-// 2.0.66 — 「IRIS Doctor」 안내 한 줄. 바탕화면 바로가기가 **실제로 만들어졌을 때만** 보인다(서버가 실행기 단계의 기록으로 답한다).
-test('ui/index.html (2.0.66): 「IRIS Doctor」 안내는 바로가기가 있을 때만 — 완료 보고와 업데이트 완료가 같은 글, 없으면 "바로가기 하나뿐"', () => {
+// 2.0.66 — 「IRIS Doctor」 안내 한 줄. 바로가기가 **실제로 있을 때만** 보인다(서버가 실행기 단계의 기록 + 지금 그 파일이 있는지로 답한다).
+// 2.0.69(2026-12-02 사용자 결정 "바탕화면 바로가기 Doctor 는 필요없음 · 이미 깔린 사람은 그대로 둠") — 영구 시험:
+//   새 설치의 문은 시작 메뉴 하나. 안내는 시작 메뉴 것이 있으면 "윈도우 키 → IRIS Doctor",
+//   시작 메뉴 것은 없고 옛 판의 바탕화면 것만 남은 PC 에서만 "바탕화면의 「IRIS Doctor」", 어디에도 없으면 안내 없음.
+test('ui/index.html (2.0.69): 「IRIS Doctor」 안내는 바로가기가 있을 때만 — 시작 메뉴가 먼저, 완료 보고와 업데이트 완료가 같은 고르기, 없으면 "바로가기 하나뿐"', () => {
   const src = html();
-  assert.ok(src.includes("const DOCTOR_HINT = 'IRIS가 열리지 않을 때는 바탕화면의 「IRIS Doctor」를 여세요. 복구용 계정은 거기서 연결합니다.';"), '안내 글은 한 곳에 한 번');
-  assert.equal(src.split('복구용 계정은 거기서 연결합니다').length - 1, 1, '글을 두 군데에 따로 적지 않는다');
-  // 완료 보고: 서버의 답(doctor.desktopShortcut === true)일 때만
+  assert.ok(src.includes("const DOCTOR_HINT = 'IRIS가 열리지 않을 때는 키보드의 윈도우 키를 누르고 IRIS Doctor 라고 쳐서 여세요. 복구용 계정은 거기서 연결합니다.';"), '시작 메뉴 안내 글은 한 곳에 한 번');
+  assert.ok(src.includes("const DOCTOR_HINT_DESKTOP = 'IRIS가 열리지 않을 때는 바탕화면의 「IRIS Doctor」를 여세요. 복구용 계정은 거기서 연결합니다.';"), '옛 판의 바탕화면 것만 남은 PC 의 안내 글도 한 곳에 한 번');
+  assert.equal(src.split('복구용 계정은 거기서 연결합니다').length - 1, 2, '글은 두 상수에만 — 쓰는 자리에 따로 적지 않는다');
+  assert.equal(src.split('바탕화면의 「IRIS Doctor」를 여세요').length - 1, 1, '"바탕화면의 「IRIS Doctor」"는 옛 PC 용 상수 한 곳에만');
+  // 고르기는 한 함수: 시작 메뉴 것이 있으면 그것 · 없고 바탕화면 것이 있으면 그것 · 둘 다 없으면 빈 글
+  const pick = /function doctorHint\(startMenu, desktop\) \{ return ([^\n]+); \}/.exec(src);
+  assert.ok(pick, 'doctorHint 한 줄');
+  const hint = (startMenu, desktop) => new Function('startMenu', 'desktop', 'DOCTOR_HINT', 'DOCTOR_HINT_DESKTOP', `return ${pick[1]};`)(startMenu, desktop, 'MENU', 'DESK');
+  assert.equal(hint(true, false), 'MENU', '새 설치(시작 메뉴에만)');
+  assert.equal(hint(true, true), 'MENU', '둘 다 있으면 시작 메뉴 안내 — 바탕화면 것을 지워도 맞는 글');
+  assert.equal(hint(false, true), 'DESK', '옛 판의 바탕화면 것만 남은 PC');
+  assert.equal(hint(false, false), '', '어디에도 없으면 안내하지 않는다');
+  // 완료 보고: 서버의 답(doctor.startMenuShortcut · doctor.desktopShortcut)으로 고른다
   assert.match(src, /const doctorLnk = !!\(rep\.doctor && rep\.doctor\.desktopShortcut === true\);/);
-  assert.match(src, /\(doctorLnk \? '<p class="sub">' \+ DOCTOR_HINT \+ '<\/p>' : ''\)/);
-  // 업데이트 완료: 마지막 방송의 doctorShortcut === true 일 때만
-  assert.match(src, /\(e\.doctorShortcut === true \? '<br>' \+ DOCTOR_HINT : ''\)/);
+  assert.ok(src.includes(`(doctorHint(doctorMenu, doctorLnk) ? '<p class="sub">' + doctorHint(doctorMenu, doctorLnk) + '</p>' : '')`), '완료 보고의 안내 줄');
+  // 업데이트 완료: 마지막 방송의 doctorStartMenu · doctorShortcut 으로 같은 함수가 고른다
+  assert.ok(src.includes(`(doctorHint(e.doctorStartMenu === true, e.doctorShortcut === true) ? '<br>' + doctorHint(e.doctorStartMenu === true, e.doctorShortcut === true) : '')`), '업데이트 완료의 안내 줄');
+  assert.ok(!/\? '<br>' \+ DOCTOR_HINT\b/.test(src) && !/\+ DOCTOR_HINT \+ '<\/p>'/.test(src), '상수를 쓰는 자리에서 직접 고르지 않는다');
   // "바탕화면에 만든 것"은 사실대로, 바탕화면과 시작 메뉴를 **각각**(2026-11-28 두 번째 코드 검토 2-4):
   //   둘 다 → "…둘뿐입니다(…시작 메뉴에도 있습니다)."   바탕화면만 → "…둘뿐입니다."
   //   시작 메뉴만 → "…하나뿐입니다(…시작 메뉴에 있습니다)."   둘 다 없음 → "…하나뿐입니다."
@@ -218,10 +232,10 @@ test('ui/index.html (2.0.66): 「IRIS Doctor」 안내는 바로가기가 있을
   assert.equal(say(made[2], true), '바탕화면에 만든 것은 「IRIS」 바로가기 하나뿐입니다(「IRIS Doctor」 바로가기는 시작 메뉴에 있습니다).');
   assert.equal(say(made[2], false), '바탕화면에 만든 것은 「IRIS」 바로가기 하나뿐입니다.');
   assert.equal(src.split('시작 메뉴에도 있습니다').length - 1, 1, '"시작 메뉴에도"는 둘 다 있는 갈래 한 곳에만');
-  // 설치 전 안내(② 설치 위치)도 바깥에 만드는 것을 사실대로 말한다
-  assert.ok(src.includes('바탕화면에는 「IRIS」 바로가기와, IRIS가 열리지 않을 때 쓰는 「IRIS Doctor」 바로가기만 만듭니다.'));
-  assert.ok(!src.includes('바탕화면에는 「IRIS」 바로가기 하나만 만듭니다'));
-  // 가짜 서버도 그 칸을 준다(없는 경우의 화면은 --no-doctor-shortcut)
+  // 설치 전 안내(② 설치 위치)도 바깥에 만드는 것을 사실대로 말한다 — 2.0.69: 바탕화면에는 「IRIS」 하나, Doctor 는 시작 메뉴
+  assert.ok(src.includes('바탕화면에는 「IRIS」 바로가기 하나만 만듭니다. IRIS가 열리지 않을 때 쓰는 「IRIS Doctor」는 시작 메뉴에 둡니다.'));
+  assert.ok(!src.includes('「IRIS Doctor」 바로가기만 만듭니다'), '바탕화면에 Doctor 바로가기를 만든다고 말하지 않는다');
+  // 가짜 서버도 그 칸을 준다 — 깃발 없음 = 새 설치(시작 메뉴에만) · 옛 PC 는 --doctor-desktop · 없는 경우는 --no-doctor-shortcut
   const mock = fs.readFileSync(path.join(UI, 'mock-server.mjs'), 'utf8');
-  assert.match(mock, /doctor: \{ desktopShortcut: !flag\('no-doctor-shortcut'\), startMenuShortcut: !flag\('no-doctor-shortcut'\) && !flag\('no-doctor-startmenu'\) \}/);
+  assert.match(mock, /doctor: \{ desktopShortcut: flag\('doctor-desktop'\) && !flag\('no-doctor-shortcut'\), startMenuShortcut: !flag\('no-doctor-shortcut'\) && !flag\('no-doctor-startmenu'\) \}/);
 });

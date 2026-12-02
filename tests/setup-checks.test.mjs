@@ -545,6 +545,48 @@ test('검사6 (2.0.66): 새 설치 — 바탕화면에 「IRIS」 와 「IRIS Do
   assert.equal(c2.status, 'pass', c2.detail);
 });
 
+// 2.0.69(2026-12-02 사용자 결정 "바탕화면 바로가기 Doctor 는 필요없음 · 이미 깔린 사람은 그대로 둠") — 영구 시험.
+// 새 설치의 기록은 바탕화면 쪽이 "없음(absent)"이고, 옛 판이 만든 바탕화면 것이 남은 PC 는 "그대로 둠(kept)"이다. 둘 다 검사 6 을 통과해야 한다.
+test('검사6 (2.0.69): 새 설치 — 바탕화면에는 「IRIS」 하나, Doctor 바로가기는 시작 메뉴에만 기록돼 있으면 통과', async () => {
+  const root = newRoot('doctor-menu-only');
+  const desktop = path.join(tmp, `desk-${seq}`); const programs = path.join(tmp, `programs-${seq}`);
+  write(path.join(desktop, 'IRIS.lnk'), 'shortcut');
+  write(path.join(programs, 'IRIS Doctor.lnk'), 'shortcut');
+  const relay = {
+    startedAt: new Date(Date.now() - 60000).toISOString(),
+    recorded: {
+      desktopShortcut: { status: 'created', path: path.join(desktop, 'IRIS.lnk'), detail: path.join(desktop, 'IRIS.lnk') },
+      doctorShortcut: { status: 'created', desktop: { ok: false, path: null, absent: true }, startMenu: { ok: true, path: path.join(programs, 'IRIS Doctor.lnk') } },
+    },
+  };
+  const c = await checkDesktop(ctxFor(root, { desktopDir: desktop, startMenuDir: programs, receipt: { schema: 2, setup: { relay } } }));
+  assert.equal(c.status, 'pass', c.detail);
+  assert.deepEqual(c.strays, []); assert.deepEqual(c.outside, []);
+});
+
+test('검사6 (2.0.69): 옛 판(2.0.66 ~ 2.0.68)이 만든 바탕화면 「IRIS Doctor」 가 남아 있는 PC 의 업데이트도 통과 — 그 바로가기는 "그대로 둠"으로 기록되고 여전히 허용된 자리다', async () => {
+  const root = newRoot('doctor-old-desktop');
+  const desktop = path.join(tmp, `desk-${seq}`); const programs = path.join(tmp, `programs-${seq}`);
+  write(path.join(desktop, 'IRIS.lnk'), 'shortcut');
+  write(path.join(desktop, 'IRIS Doctor.lnk'), 'shortcut');
+  write(path.join(programs, 'IRIS Doctor.lnk'), 'shortcut');
+  const relay = {
+    startedAt: new Date(Date.now() - 60000).toISOString(),
+    recorded: {
+      desktopShortcut: { status: 'created', path: path.join(desktop, 'IRIS.lnk'), detail: path.join(desktop, 'IRIS.lnk') },
+      doctorShortcut: {
+        status: 'kept',
+        desktop: { ok: true, path: path.join(desktop, 'IRIS Doctor.lnk'), kept: true },
+        startMenu: { ok: true, path: path.join(programs, 'IRIS Doctor.lnk'), kept: true },
+      },
+    },
+  };
+  const c = await checkDesktop(ctxFor(root, { desktopDir: desktop, startMenuDir: programs, receipt: { schema: 2, setup: { relay } } }));
+  assert.equal(c.status, 'pass', c.detail);
+  assert.deepEqual(c.strays, []); assert.deepEqual(c.outside, []);
+  assert.ok(allowedDesktopFiles(root).includes('IRIS Doctor.lnk'), '허용 이름에서 Doctor 바로가기를 빼지 않았다(빼면 옛 PC 가 검사 6 에서 멈춘다)');
+});
+
 test('검사6 (2.0.66): Doctor 바로가기의 허용은 정확한 두 경로뿐 — 시작 메뉴의 다른 파일 · 하위 폴더 · 다른 폴더의 같은 이름 · 다른 사용자는 "폴더 밖 쓰기"', async () => {
   const root = newRoot('doctor-narrow');
   const desktop = path.join(tmp, `desk-${seq}`); const programs = path.join(tmp, `programs-${seq}`);

@@ -1474,6 +1474,10 @@ test('report (2.0.66): doctor.desktopShortcut / startMenuShortcut are answered o
     ['rehearsal', { doctorShortcut: { status: 'skipped', reason: 'IRIS_INSTALLER_NO_USER_ENV=1' } }, { desktopShortcut: false, startMenuShortcut: false }],
     ['no Doctor part', { doctorShortcut: { status: 'absent', reason: 'x' } }, { desktopShortcut: false, startMenuShortcut: false }],
     ['an install from before 2.0.66', {}, { desktopShortcut: false, startMenuShortcut: false }],
+    // 2.0.69 (2026-12-02 decision: no desktop Doctor shortcut for new installs, an existing one is left alone)
+    ['2.0.69 new install: start menu only, the desktop place is recorded as absent', { doctorShortcut: { status: 'created', desktop: { ok: false, path: null, absent: true }, startMenu: { ok: true, path: menu } } }, { desktopShortcut: false, startMenuShortcut: true }],
+    ['2.0.69 update over 2.0.66-2.0.68: the old desktop one is still there and recorded as kept', { doctorShortcut: { status: 'kept', desktop: { ok: true, path: desk, kept: true }, startMenu: { ok: true, path: menu, kept: true } } }, { desktopShortcut: true, startMenuShortcut: true }],
+    ['2.0.69 new install whose start menu shortcut failed: nowhere', { doctorShortcut: { status: 'failed', desktop: { ok: false, path: null, absent: true }, startMenu: { ok: false, path: null, cause: 'x' } } }, { desktopShortcut: false, startMenuShortcut: false }],
   ];
   for (const [label, relayRecorded, want] of cases) {
     const s = await start({ doctorPrepareFn: async () => ({ called: false, why: 'no-doctor' }) });

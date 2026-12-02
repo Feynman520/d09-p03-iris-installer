@@ -213,23 +213,36 @@ test('doctor shortcut: the name follows the soul name ("IRIS Doctor" on a real i
   assert.equal(doctorShortcutArguments('D:\\a b\\IRIS Doctor.cmd'), '/d /c ""D:\\a b\\IRIS Doctor.cmd""');
 });
 
-test('writeDoctorShortcut: desktop + Start menu shortcuts that open cmd.exe /d /c ""<start file>"" from outside the install folder', async () => {
+// 2.0.69 (2026-12-02 user decision "the desktop Doctor shortcut is not needed -- PCs that already have
+// it keep it"): the door is the Start menu shortcut alone. The desktop is only looked at. The tests
+// below are permanent: a new install gets nothing on the desktop, an existing desktop shortcut of
+// this install is neither removed nor rewritten, and one the user deleted does not come back.
+test('writeDoctorShortcut: a Start menu shortcut that opens cmd.exe /d /c ""<start file>"" from outside the install folder -- the desktop is only looked at', async () => {
   const root = rootWithDoctor('doctor-lnk (한글 & 공백)', { icon: true });
   const desktopDir = path.join(tmp, 'doctor-desktop');
   const startMenuDir = path.join(tmp, 'doctor-programs');
   const calls = [];
-  const runPs = async (script) => { calls.push(script); return { code: 0, out: `OK|desktop|${path.join(desktopDir, 'NOVA Doctor.lnk')}\r\nOK|startmenu|${path.join(startMenuDir, 'NOVA Doctor.lnk')}\r\n`, err: '' }; };
+  const runPs = async (script) => { calls.push(script); return { code: 0, out: `NONE|desktop|\r\nOK|startmenu|${path.join(startMenuDir, 'NOVA Doctor.lnk')}\r\n`, err: '' }; };
 
   const res = await writeDoctorShortcut(root, 'NOVA', { desktopDir, startMenuDir, runPs });
   assert.equal(res.present, true);
   assert.equal(res.startFile, doctorStartFile(root));
   assert.deepEqual(res.shortcuts, [
-    { where: 'desktop', ok: true, status: 'created', path: path.join(desktopDir, 'NOVA Doctor.lnk'), detail: null },
+    { where: 'desktop', ok: false, status: 'absent', path: null, detail: null },
     { where: 'startmenu', ok: true, status: 'created', path: path.join(startMenuDir, 'NOVA Doctor.lnk'), detail: null },
   ]);
-  assert.equal(res.ok, true);
+  assert.equal(res.ok, true, 'the whole is ok when the Start menu door is there; the desktop does not count');
 
-  assert.equal(calls.length, 1, 'one PowerShell run makes both');
+  assert.equal(calls.length, 1, 'one PowerShell run looks at the desktop and makes the Start menu one');
+  // the desktop part of the script can only read: no Save, no property write, no delete, no folder made
+  {
+    const all = calls[0];
+    const from = all.indexOf('$shell = New-Object'); const to = all.indexOf(`'${startMenuDir}'`);
+    assert.ok(from > 0 && to > from);
+    const desk = all.slice(from, to);
+    assert.ok(desk.includes(`'${desktopDir}'`) && desk.includes('KEPT|desktop|') && desk.includes('NONE|desktop|'), desk);
+    assert.ok(!/\.Save\(|\$sc\b|TargetPath\s*=|Arguments\s*=|Remove-Item|\.Delete\(|CreateDirectory|OK\|desktop|FAIL\|desktop|FOREIGN\|desktop/.test(desk), `the desktop block must be look-only:\n${desk}`);
+  }
   const ps = calls[0];
   assert.ok(ps.includes('WScript.Shell') && ps.includes('CreateShortcut'));
   // target = the real cmd.exe under %SystemRoot%\System32 (asked from Windows, not typed as a drive path)
@@ -241,7 +254,7 @@ test('writeDoctorShortcut: desktop + Start menu shortcuts that open cmd.exe /d /
   assert.match(ps, /\$sc\.Arguments = \$wantArgs/);
   // an existing shortcut of that name is looked at first and never saved over (2026-11-28 code review)
   assert.ok(ps.indexOf('if (Test-Path -LiteralPath $lnk)') > 0 && ps.indexOf('if (Test-Path -LiteralPath $lnk)') < ps.indexOf('$sc.Save()'));
-  assert.equal((ps.match(/\$sc\.Save\(\)/g) ?? []).length, 2, 'one Save per place, only in the "nothing there yet" branch');
+  assert.equal((ps.match(/\$sc\.Save\(\)/g) ?? []).length, 1, 'exactly one Save in the whole script: the Start menu "nothing there yet" branch');
   // working folder = the user profile, never the install folder (an open Doctor must not pin the root as its current directory)
   assert.match(ps, /\$sc\.WorkingDirectory = \[Environment\]::GetFolderPath\('UserProfile'\)/);
   assert.ok(!ps.includes(`WorkingDirectory = '${root}`), 'the working folder must be outside the install folder');
@@ -257,12 +270,13 @@ test('writeDoctorShortcut: desktop + Start menu shortcuts that open cmd.exe /d /
 test('writeDoctorShortcut: without injected folders it asks Windows where the desktop and the Start menu Programs folder are', async () => {
   const root = rootWithDoctor('doctor-lnk-ask');
   const calls = [];
-  const runPs = async (script) => { calls.push(script); return { code: 0, out: 'OK|desktop|X:\\d\\IRIS Doctor.lnk\nOK|startmenu|X:\\p\\IRIS Doctor.lnk\n', err: '' }; };
+  const runPs = async (script) => { calls.push(script); return { code: 0, out: 'NONE|desktop|\nOK|startmenu|X:\\p\\IRIS Doctor.lnk\n', err: '' }; };
   const res = await writeDoctorShortcut(root, 'IRIS', { runPs });
   assert.match(calls[0], /\[Environment\]::GetFolderPath\('Desktop'\)/);
   assert.match(calls[0], /\[Environment\]::GetFolderPath\('Programs'\)/);
   assert.ok(!/IconLocation/.test(calls[0]), 'no icon line when the window part has no icon file');
-  assert.deepEqual(res.shortcuts.map((s) => [s.where, s.ok, s.path]), [['desktop', true, 'X:\\d\\IRIS Doctor.lnk'], ['startmenu', true, 'X:\\p\\IRIS Doctor.lnk']]);
+  assert.deepEqual(res.shortcuts.map((s) => [s.where, s.ok, s.path]), [['desktop', false, null], ['startmenu', true, 'X:\\p\\IRIS Doctor.lnk']]);
+  assert.equal(res.ok, true);
 });
 
 test('writeDoctorShortcut: no Doctor start file -> nothing is made (and PowerShell is not even started)', async () => {
@@ -273,34 +287,54 @@ test('writeDoctorShortcut: no Doctor start file -> nothing is made (and PowerShe
   assert.equal(ran, 0);
 });
 
-test('writeDoctorShortcut: a failure is reported per place and never thrown (one may succeed while the other fails)', async () => {
+test('writeDoctorShortcut: a failure is reported for the Start menu place and never thrown -- the desktop never fails and is never "created"', async () => {
   const root = rootWithDoctor('doctor-lnk-fail');
   const d = path.join(tmp, 'd1'); const p = path.join(tmp, 'p1');
-  // one place fails
-  let res = await writeDoctorShortcut(root, 'IRIS', { desktopDir: d, startMenuDir: p, runPs: async () => ({ code: 0, out: `OK|desktop|${path.join(d, 'IRIS Doctor.lnk')}\nFAIL|startmenu|access denied\n`, err: '' }) });
-  assert.equal(res.ok, false);
-  assert.deepEqual(res.shortcuts.map((s) => [s.where, s.ok]), [['desktop', true], ['startmenu', false]]);
+  // the Start menu place fails while an earlier version's desktop shortcut is still there
+  let res = await writeDoctorShortcut(root, 'IRIS', { desktopDir: d, startMenuDir: p, runPs: async () => ({ code: 0, out: `KEPT|desktop|${path.join(d, 'IRIS Doctor.lnk')}\nFAIL|startmenu|access denied\n`, err: '' }) });
+  assert.equal(res.ok, false, 'no Start menu door = not ok, whatever is on the desktop');
+  assert.deepEqual(res.shortcuts.map((s) => [s.where, s.ok, s.status]), [['desktop', true, 'kept'], ['startmenu', false, 'failed']]);
   assert.match(res.shortcuts[1].detail, /access denied/);
-  // PowerShell itself fails / throws / says nothing
+  // PowerShell itself fails / throws / says nothing: the Start menu place carries the reason, the desktop is just 'absent'
   res = await writeDoctorShortcut(root, 'IRIS', { desktopDir: d, startMenuDir: p, runPs: async () => ({ code: 1, out: '', err: 'blocked by policy' }) });
-  assert.deepEqual(res.shortcuts.map((s) => s.ok), [false, false]); assert.match(res.shortcuts[0].detail, /blocked by policy/);
+  assert.deepEqual(res.shortcuts.map((s) => [s.ok, s.status]), [[false, 'absent'], [false, 'failed']]); assert.match(res.shortcuts[1].detail, /blocked by policy/);
+  assert.equal(res.shortcuts[0].detail, null);
   res = await writeDoctorShortcut(root, 'IRIS', { desktopDir: d, startMenuDir: p, runPs: async () => { throw new Error('spawn failed'); } });
-  assert.deepEqual(res.shortcuts.map((s) => s.ok), [false, false]); assert.match(res.shortcuts[0].detail, /spawn failed/);
+  assert.deepEqual(res.shortcuts.map((s) => [s.ok, s.status]), [[false, 'absent'], [false, 'failed']]); assert.match(res.shortcuts[1].detail, /spawn failed/);
   res = await writeDoctorShortcut(root, 'IRIS', { desktopDir: d, startMenuDir: p, runPs: async () => ({ code: 0, out: '', err: '' }) });
-  assert.deepEqual(res.shortcuts.map((s) => s.ok), [false, false]);
+  assert.deepEqual(res.shortcuts.map((s) => [s.ok, s.status]), [[false, 'absent'], [false, 'failed']]);
+  assert.equal(res.ok, false);
+  // words the desktop place cannot produce are not believed: OK / FAIL / FOREIGN / a KEPT without a path all read 'absent'
+  for (const word of [`OK|desktop|${path.join(d, 'IRIS Doctor.lnk')}`, 'FAIL|desktop|access denied', `FOREIGN|desktop|${path.join(d, 'IRIS Doctor.lnk')}`, 'KEPT|desktop|']) {
+    res = await writeDoctorShortcut(root, 'IRIS', { desktopDir: d, startMenuDir: p, runPs: async () => ({ code: 0, out: `${word}\nOK|startmenu|${path.join(p, 'IRIS Doctor.lnk')}\n`, err: '' }) });
+    assert.deepEqual(res.shortcuts[0], { where: 'desktop', ok: false, status: 'absent', path: null, detail: null }, word);
+    assert.equal(res.ok, true, word);
+  }
 });
 
-test('writeDoctorShortcut: a real run makes two shortcuts whose target and arguments read back exactly (temp folders only)', async () => {
+test('writeDoctorShortcut: a real run on a new install makes the Start menu shortcut only -- nothing appears on the desktop (temp folders only)', async () => {
   const root = rootWithDoctor('doctor real (공백 & 한글)');
   const desktopDir = path.join(tmp, 'real-desktop'); const startMenuDir = path.join(tmp, 'real-programs');
   fs.mkdirSync(desktopDir, { recursive: true }); fs.mkdirSync(startMenuDir, { recursive: true });
   const res = await writeDoctorShortcut(root, 'NOVA', { desktopDir, startMenuDir });
   assert.equal(res.ok, true, JSON.stringify(res.shortcuts));
+  assert.deepEqual(res.shortcuts.map((s) => [s.where, s.status]), [['desktop', 'absent'], ['startmenu', 'created']]);
+  assert.deepEqual(fs.readdirSync(desktopDir), [], 'the desktop stays empty');
+  assert.deepEqual(fs.readdirSync(startMenuDir), ['NOVA Doctor.lnk']);
+  // a second run (an update): still nothing on the desktop -- a shortcut the user deleted does not come back
+  const again = await writeDoctorShortcut(root, 'NOVA', { desktopDir, startMenuDir });
+  assert.deepEqual(again.shortcuts.map((s) => [s.where, s.status]), [['desktop', 'absent'], ['startmenu', 'kept']]);
+  assert.deepEqual(fs.readdirSync(desktopDir), []);
+  // a desktop folder that does not exist is not created either
+  const noDesk = path.join(tmp, 'real-no-desktop');
+  const third = await writeDoctorShortcut(root, 'NOVA', { desktopDir: noDesk, startMenuDir });
+  assert.equal(third.ok, true); assert.equal(third.shortcuts[0].status, 'absent');
+  assert.equal(fs.existsSync(noDesk), false, 'the desktop folder itself is not made');
   const sys = process.env.SystemRoot || 'C:\\Windows';
-  for (const s of res.shortcuts) {
+  for (const s of res.shortcuts.filter((x) => x.ok)) {
     assert.ok(fs.existsSync(s.path), s.path);
     assert.equal(path.basename(s.path), 'NOVA Doctor.lnk');
-    assert.ok([desktopDir, startMenuDir].includes(path.dirname(s.path)));
+    assert.equal(path.dirname(s.path), startMenuDir);
     // read the shortcut back with the same COM object Windows uses
     const { spawnSync } = await import('node:child_process');
     const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:IRIS_T_LNK); [Console]::OutputEncoding = [Text.Encoding]::UTF8; Write-Output ($s.TargetPath + "`n" + $s.Arguments + "`n" + $s.WorkingDirectory + "`n" + $s.WindowStyle)'], { encoding: 'utf8', env: { ...process.env, IRIS_T_LNK: s.path }, windowsHide: true, timeout: 30_000 });
@@ -349,11 +383,13 @@ test('writeDoctorShortcut: a user\'s own shortcut of the same name is left exact
 
   const res = await writeDoctorShortcut(root, 'NOVA', { desktopDir, startMenuDir });
   assert.equal(res.ok, false);
-  assert.deepEqual(res.shortcuts.map((s) => [s.where, s.ok, s.status, s.path]), [['desktop', false, 'foreign', null], ['startmenu', false, 'foreign', null]]);
+  // desktop: not ours and not our business ('absent', no reason, no path) -- Start menu: 'foreign', reported
+  assert.deepEqual(res.shortcuts.map((s) => [s.where, s.ok, s.status, s.path]), [['desktop', false, 'absent', null], ['startmenu', false, 'foreign', null]]);
   assert.ok(sameFile(path.join(desktopDir, 'NOVA Doctor.lnk'), d), 'the desktop shortcut was not touched');
   assert.ok(sameFile(path.join(startMenuDir, 'NOVA Doctor.lnk'), p), 'the Start menu shortcut was not touched');
   assert.equal((await readLnk(path.join(desktopDir, 'NOVA Doctor.lnk'))).args, `/d /c ""${other}""`, 'it still opens the user\'s tool');
-  for (const s of res.shortcuts) assert.ok(!/[\\/]/.test(s.detail), 'the reason carries no path');
+  assert.equal(res.shortcuts[0].detail, null);
+  assert.ok(!/[\\/]/.test(res.shortcuts[1].detail), 'the reason carries no path');
   assert.deepEqual(fs.readdirSync(desktopDir), ['NOVA Doctor.lnk']);
 });
 
@@ -364,27 +400,36 @@ test('writeDoctorShortcut: a shortcut that opens ANOTHER install\'s Doctor is le
   const theirs = await makeLnk(path.join(desktopDir, 'NOVA Doctor.lnk'), SYS_CMD, doctorShortcutArguments(doctorStartFile(otherRoot)));
 
   const res = await writeDoctorShortcut(root, 'NOVA', { desktopDir, startMenuDir });
-  assert.equal(res.ok, false);
-  assert.deepEqual(res.shortcuts.map((s) => [s.where, s.status]), [['desktop', 'foreign'], ['startmenu', 'created']]);
+  assert.equal(res.ok, true, 'the Start menu door was made; another install\'s desktop shortcut is not our business');
+  assert.deepEqual(res.shortcuts.map((s) => [s.where, s.status]), [['desktop', 'absent'], ['startmenu', 'created']]);
   assert.ok(sameFile(path.join(desktopDir, 'NOVA Doctor.lnk'), theirs), 'the other install\'s shortcut was not touched');
   assert.equal((await readLnk(path.join(desktopDir, 'NOVA Doctor.lnk'))).args, doctorShortcutArguments(doctorStartFile(otherRoot)));
   assert.equal((await readLnk(path.join(startMenuDir, 'NOVA Doctor.lnk'))).args, doctorShortcutArguments(doctorStartFile(root)), 'ours was made where there was none');
   // look-alikes are foreign too: the right file inside a longer command, /k, a target that is not cmd.exe
   const ps = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   for (const [target, args] of [[SYS_CMD, `/d /c ""${doctorStartFile(root)}"" & echo x`], [SYS_CMD, `/k ""${doctorStartFile(root)}""`], [ps, doctorShortcutArguments(doctorStartFile(root))], [SYS_CMD, '']]) {
+    // the same look-alike in both places: on the Start menu it is 'foreign' (never repointed), on the
+    // desktop it is not taken for ours ('absent', never 'kept') -- and neither file is touched
     const dir = fs.mkdtempSync(path.join(tmp, 'look-'));
     const was = await makeLnk(path.join(dir, 'NOVA Doctor.lnk'), target, args);
-    const r = await writeDoctorShortcut(root, 'NOVA', { desktopDir: dir, startMenuDir: path.join(dir, 'programs') });
-    assert.equal(r.shortcuts[0].status, 'foreign', `${path.basename(target)} ${args}`);
+    const desk = path.join(dir, 'desk');
+    const wasDesk = await makeLnk(path.join(desk, 'NOVA Doctor.lnk'), target, args);
+    const r = await writeDoctorShortcut(root, 'NOVA', { desktopDir: desk, startMenuDir: dir });
+    assert.deepEqual(r.shortcuts.map((s) => s.status), ['absent', 'foreign'], `${path.basename(target)} ${args}`);
+    assert.equal(r.ok, false);
     assert.ok(sameFile(path.join(dir, 'NOVA Doctor.lnk'), was), `${path.basename(target)} ${args}`);
+    assert.ok(sameFile(path.join(desk, 'NOVA Doctor.lnk'), wasDesk), `${path.basename(target)} ${args}`);
   }
 });
 
-test('writeDoctorShortcut: when our shortcut is already there nothing is written -- a repeated run leaves bytes and time stamps unchanged', async () => {
+test('writeDoctorShortcut: a PC that already has this install\'s desktop shortcut (2.0.66 - 2.0.68) keeps it -- nothing is written, removed or re-saved, run after run', async () => {
   const root = rootWithDoctor('doctor again (한글 & 공백)', { icon: true });
   const desktopDir = path.join(tmp, 'again-desktop'); const startMenuDir = path.join(tmp, 'again-programs');
+  // the desktop shortcut an earlier version made: same target and arguments as ours
+  await makeLnk(path.join(desktopDir, 'NOVA Doctor.lnk'), SYS_CMD, doctorShortcutArguments(doctorStartFile(root)));
   const first = await writeDoctorShortcut(root, 'NOVA', { desktopDir, startMenuDir });
-  assert.deepEqual(first.shortcuts.map((s) => s.status), ['created', 'created']);
+  assert.deepEqual(first.shortcuts.map((s) => s.status), ['kept', 'created'], 'the old desktop one stays; the Start menu one is made where there was none');
+  assert.equal(first.ok, true);
   const files = [path.join(desktopDir, 'NOVA Doctor.lnk'), path.join(startMenuDir, 'NOVA Doctor.lnk')];
   // make them old so that even a byte-identical re-save would show
   const old = new Date(Date.now() - 2 * 86400_000);
@@ -400,13 +445,19 @@ test('writeDoctorShortcut: when our shortcut is already there nothing is written
   await makeLnk(path.join(upper, 'NOVA Doctor.lnk'), SYS_CMD.toUpperCase(), doctorShortcutArguments(doctorStartFile(root).toUpperCase()));
   const r = await writeDoctorShortcut(root, 'NOVA', { desktopDir: upper, startMenuDir });
   assert.equal(r.shortcuts[0].status, 'kept');
+  // ... and in the Start menu place too (the place that is still judged for making)
+  const r2 = await writeDoctorShortcut(root, 'NOVA', { desktopDir: path.join(tmp, 'again-none'), startMenuDir: upper });
+  assert.deepEqual(r2.shortcuts.map((s) => s.status), ['absent', 'kept']);
 });
 
 test('writeDoctorShortcut: KEPT and FOREIGN answers are told apart (fake PowerShell)', async () => {
   const root = rootWithDoctor('doctor words');
   const res = await writeDoctorShortcut(root, 'IRIS', { desktopDir: 'X:\\d', startMenuDir: 'X:\\p', runPs: async () => ({ code: 0, out: 'KEPT|desktop|X:\\d\\IRIS Doctor.lnk\nFOREIGN|startmenu|X:\\p\\IRIS Doctor.lnk\n', err: '' }) });
   assert.deepEqual(res.shortcuts.map((s) => [s.where, s.ok, s.status, s.path]), [['desktop', true, 'kept', 'X:\\d\\IRIS Doctor.lnk'], ['startmenu', false, 'foreign', null]]);
-  assert.equal(res.ok, false);
+  assert.equal(res.ok, false, 'a desktop shortcut alone is not the door');
+  const both = await writeDoctorShortcut(root, 'IRIS', { desktopDir: 'X:\\d', startMenuDir: 'X:\\p', runPs: async () => ({ code: 0, out: 'KEPT|desktop|X:\\d\\IRIS Doctor.lnk\nKEPT|startmenu|X:\\p\\IRIS Doctor.lnk\n', err: '' }) });
+  assert.deepEqual(both.shortcuts.map((s) => [s.where, s.ok, s.status]), [['desktop', true, 'kept'], ['startmenu', true, 'kept']]);
+  assert.equal(both.ok, true);
 });
 
 // ---------------------------------------------------------------------------
