@@ -34,6 +34,10 @@ const USAGE = [
   '  node iris-doctor.mjs open                          Doctor 터미널을 바깥 창으로 띄우고 결과를 JSON 한 줄로(IRIS 창의 「IRIS Doctor 열기」가 부른다)',
   '  node iris-doctor.mjs login codex                     코덱스 전용 로그인(브라우저에서 직접 승인) → 연결 확인 → 연결. 이미 연결이 있으면 확인에 성공한 뒤에만 바꿔 낌',
   '  node iris-doctor.mjs probe [claude | codex]           연결된 계정으로 직통 연결을 한 번 확인(짧은 요청 1회)',
+  '  node iris-doctor.mjs connect start <claude | codex> [--mode link | verify]   창 없이 계정 연결을 시작(브라우저 승인 → 실제 연결 확인 → 연결). 일꾼을 띄우고 JSON 한 줄로 끝난다(IRIS 창의 Doctor 화면이 부른다)',
+  '  node iris-doctor.mjs connect status | cancel | reopen   그 연결의 진행 상태 · 그만두기 · 브라우저 다시 열기(JSON 한 줄 · 열쇠 · 계정 이름 · 주소 없음)',
+  '  node iris-doctor.mjs treat start [--symptom-stdin]    창 없이 치료를 시작(살펴보기 → 원인 찾기 → 계획을 보여 주고 답을 기다림 → 고치기). 일꾼을 띄우고 JSON 한 줄로 끝난다. 적어 준 증상은 표준 입력으로만 받는다(IRIS 창의 Doctor 화면이 부른다)',
+  '  node iris-doctor.mjs treat status | answer <yes | no> | stop   그 치료의 진행 상태 · 계획에 답하기(치료 시작 / 그만두기) · 멈추기(JSON 한 줄 · 열쇠 · 계정 이름 · 기록의 자리 없음)',
   '',
 ].join('\n');
 if (has('--version')) { process.stdout.write(`iris-doctor ${VERSION}\n`); process.exit(0); }
@@ -41,7 +45,7 @@ if (has('--help') || has('-h')) { process.stdout.write(USAGE); process.exit(0); 
 if (cmd === 'selftest') {
   // 시작 파일(IRIS Doctor.cmd)이 "이 node 로 Doctor 가 뜨는가"를 정한 시간 안에 확인할 때 부른다: node 판 + 프로그램 파일 전부를 읽어 본다(통신 · 쓰기 0).
   let ok = Number(process.versions.node.split('.')[0]) >= 18;
-  if (ok) { try { for (const m of ['session', 'commands', 'launch', 'link', 'home', 'integrity', 'open', 'context']) await import(`./lib/${m}.mjs`); for (const m of ['relay', 'system', 'network']) await import(`./lib/checks/${m}.mjs`); } catch { ok = false; } }
+  if (ok) { try { for (const m of ['session', 'commands', 'launch', 'link', 'home', 'integrity', 'open', 'context', 'connect', 'treatjob']) await import(`./lib/${m}.mjs`); for (const m of ['relay', 'system', 'network']) await import(`./lib/checks/${m}.mjs`); } catch { ok = false; } }
   process.stdout.write(ok ? 'IRIS-DOCTOR-SELFTEST-OK\n' : 'IRIS-DOCTOR-SELFTEST-FAIL\n');
   process.exit(ok ? 0 : 3);
 }
@@ -93,6 +97,72 @@ if (cmd === 'records') {
   let out = { v: 1, ok: false, items: [] };
   try { const [{ makeContext }, { readJournal }] = await Promise.all([import('./lib/context.mjs'), import('./lib/journal.mjs')]); let root = val('--root'); if (!root) root = makeContext({}).root; if (root) out = { v: 1, ...readJournal({ root, limit: 40 }) }; } catch {}
   writeAndExit(`${JSON.stringify(out)}\n`, 0, { graceMs: 5000 });
+  await new Promise(() => {});
+}
+if (cmd === 'connect') {
+  // 창 안 계정 연결(lib/connect.mjs) — 까만 창 없이, 브라우저 승인만으로. IRIS 창이 부르는 것은 start · status · cancel · reopen(짧게 끝나고 JSON 한 줄)이고,
+  // run 은 start 가 떼어 띄우는 일꾼이다(입출력 없음 — 진행 상태는 Doctor 집의 상태 파일에 적는다). 답에는 열쇠 · 계정 이름 · 로그인 주소를 싣지 않는다.
+  const sub = args.filter((a) => !a.startsWith('-'))[1] || '';
+  const service = sub === 'run' ? val('--service') : args.filter((a) => !a.startsWith('-'))[2] || '';
+  const mode = val('--mode') || 'link';
+  if (sub === 'run') {
+    let code = 1;
+    try {
+      const [{ makeContext }, { runJob }] = await Promise.all([import('./lib/context.mjs'), import('./lib/connect.mjs')]);
+      const ctx = makeContext({});
+      code = (await runJob({ root: ctx.root, ctx, id: val('--job'), service, mode })).code;
+    } catch {}
+    process.exit(code);
+  }
+  let out = sub === 'status' ? { v: 1, state: 'idle', service: null, mode: null, why: null, left: null, at: null, age: null } : { v: 1, ok: false, ...(sub === 'start' ? { why: 'failed' } : {}) };
+  let known = true;
+  try {
+    const [{ makeContext }, c] = await Promise.all([import('./lib/context.mjs'), import('./lib/connect.mjs')]);
+    const ctx = makeContext({});
+    if (sub === 'start') out = await c.startJob({ root: ctx.root, ctx, service, mode, entry: fileURLToPath(import.meta.url) });
+    else if (sub === 'status') out = c.readState(ctx.root);
+    else if (sub === 'cancel' || sub === 'reopen') out = c.signalJob({ root: ctx.root, what: sub });
+    else known = false;
+  } catch {}
+  if (!known) { process.stdout.write(USAGE); process.exit(2); }
+  writeAndExit(`${JSON.stringify(out)}\n`, sub === 'status' || out.ok ? 0 : 1, { graceMs: 5000 });
+  await new Promise(() => {});
+}
+if (cmd === 'treat') {
+  // 창 안 치료(lib/treatjob.mjs) — 까만 창 없이, Doctor 화면 안에서. IRIS 창이 부르는 것은 start · status · answer · stop(짧게 끝나고 JSON 한 줄)이고,
+  // run 은 start 가 떼어 띄우는 일꾼이다(입출력 없음 — 걸음마다 Doctor 집의 상태 파일에 적는다). 답에는 열쇠 · 계정 이름 · 진료 기록의 자리를 싣지 않는다.
+  const words = args.filter((a) => !a.startsWith('-'));
+  const sub = words[1] || '';
+  if (sub === 'run') {
+    let code = 1;
+    try {
+      const [{ makeContext }, { runTreatJob }] = await Promise.all([import('./lib/context.mjs'), import('./lib/treatjob.mjs')]);
+      const ctx = makeContext({});
+      code = (await runTreatJob({ root: ctx.root, ctx, id: val('--job') })).code;
+    } catch {}
+    process.exit(code);
+  }
+  // 적어 준 증상은 표준 입력으로만 받는다(명령 줄은 다른 프로그램이 볼 수 있다). 4KB · 2초까지만 읽는다.
+  const readStdin = () => new Promise((res) => {
+    const chunks = []; let n = 0, done = false, t = null;
+    const fin = () => { if (done) return; done = true; clearTimeout(t); try { process.stdin.destroy(); } catch {} res(Buffer.concat(chunks).toString('utf8').slice(0, 4096)); };
+    if (process.stdin.isTTY) return res('');
+    t = setTimeout(fin, 2000);
+    try { process.stdin.on('data', (c) => { if (n < 4096) { chunks.push(c); n += c.length; } }).on('end', fin).on('error', fin); } catch { fin(); }
+  });
+  let out = sub === 'status' ? { v: 1, state: 'idle', agent: null, left: null, since: null, plan: null, items: [], result: null, why: null, stopping: false, symptom: false, at: null, age: null } : { v: 1, ok: false, ...(sub === 'start' ? { why: 'failed' } : {}) };
+  let known = true;
+  try {
+    const [{ makeContext }, t] = await Promise.all([import('./lib/context.mjs'), import('./lib/treatjob.mjs')]);
+    const ctx = makeContext({});
+    if (sub === 'start') out = await t.startTreat({ root: ctx.root, symptom: has('--symptom-stdin') ? await readStdin() : null, entry: fileURLToPath(import.meta.url) });
+    else if (sub === 'status') out = t.readTreat(ctx.root);
+    else if (sub === 'answer' && (words[2] === 'yes' || words[2] === 'no')) out = t.signalTreat({ root: ctx.root, what: words[2] });
+    else if (sub === 'stop') out = t.signalTreat({ root: ctx.root, what: 'stop' });
+    else known = false;
+  } catch {}
+  if (!known) { process.stdout.write(USAGE); process.exit(2); }
+  writeAndExit(`${JSON.stringify(out)}\n`, sub === 'status' || out.ok ? 0 : 1, { graceMs: 5000 });
   await new Promise(() => {});
 }
 if (cmd === 'link' || cmd === 'probe' || cmd === 'login') {

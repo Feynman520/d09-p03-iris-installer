@@ -90,7 +90,19 @@ label.pick.locked:hover { background: transparent; }
 .mini .bar-fill { color: var(--iris); }
 .login-box { border: 1px solid var(--line); border-radius: 8px; padding: 13px; margin-bottom: 10px; }
 .login-box h3 { margin: 0 0 8px; }
-.login-box .open-link { display: inline-block; margin: 4px 0 8px; font-size: 13px; }
+.login-box .ltext { margin: 4px 0 12px; }
+/* ---- 정리된 설명(2026-12-03 컴퓨터실 점검 — 글로만 이어지던 설명을 꼬리표 줄 · 번호 걸음으로, 「브라우저 열기」는 상자 + 단추로) ---- */
+.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 7px 12px; margin: 10px 0 0; font-size: 13px; line-height: 1.6; }
+.facts > .k { color: var(--iris); font-size: 12px; font-weight: 600; border: 1px solid rgba(143,168,255,.3); border-radius: 6px; padding: 0 8px; align-self: start; white-space: nowrap; }
+.facts > .v { color: var(--ink-2); }
+ol.steps { margin: 0; padding: 0; list-style: none; counter-reset: s; display: flex; flex-direction: column; gap: 5px; }
+ol.steps > li { counter-increment: s; position: relative; padding-left: 26px; color: var(--ink-2); font-size: 13px; line-height: 1.6; }
+ol.steps > li::before { content: counter(s); position: absolute; left: 0; top: .15em; width: 18px; height: 18px; border-radius: 5px; background: var(--iris-soft); color: var(--iris); font-size: 11.5px; font-weight: 600; display: grid; place-items: center; line-height: 1; }
+.open-box { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; border-left: 2px solid var(--iris); background: var(--raised); border-radius: 6px; padding: 10px 13px; margin: 10px 0 2px; }
+.open-box .q { color: var(--ink); font-size: 13.5px; font-weight: 600; }
+a.open-link { display: inline-flex; align-items: center; gap: 6px; border: 1px solid rgba(143,168,255,.5); color: var(--iris); border-radius: 8px; padding: 7px 13px; font-size: 13px; text-decoration: none; }
+a.open-link:hover { background: var(--iris-soft); }
+a.open-link:focus-visible { outline: 2px solid var(--iris); outline-offset: 2px; }
 .login-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; border: 1px dashed var(--line-2); border-radius: 8px; padding: 10px 13px; margin: 10px 0; font-size: 13px; }
 .login-choice .lc-label { font-weight: 600; }
 .login-choice label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
@@ -101,7 +113,8 @@ label.pick.locked:hover { background: transparent; }
 .longkey h4 { margin: 0 0 6px; font-size: 14px; }
 .longkey p.sub { margin: 0 0 4px; font-size: 13px; color: var(--ink-2); }
 .longkey .acts { margin-top: 10px; }
-.longkey .open-link { display: inline-block; margin: 4px 0 6px; font-size: 13px; }
+.longkey .facts { margin-top: 4px; }
+.longkey .open-box { margin: 6px 0 8px; }
 .stage { display: grid; grid-template-columns: 22px max-content minmax(0, 1fr); gap: 10px; font-size: 13.5px; padding: 3px 0; align-items: baseline; }
 .stage > span:nth-child(2) { white-space: nowrap; }
 .stage .dt { color: var(--ink-3); font-size: 12px; font-family: var(--mono); min-width: 0; overflow-wrap: anywhere; text-align: right; }
@@ -277,10 +290,12 @@ details pre { font-family: var(--mono); font-size: 12px; white-space: pre-wrap; 
       </div>
       <p class="sub" style="margin-top:10px">폴더 아이콘은 IRIS 기본 별밭 아이콘으로 정해져 있습니다(고를 것 없음).</p>
       <label class="pick" style="margin:14px 0 0"><input type="checkbox" id="sum-checkin" checked><span><b>하루 한 번 새 판 · 공지 확인</b>
-        <span class="sub">하루에 한 번 새 판과 공지가 있는지 확인합니다.</span>
-        <span class="sub">공지를 확인할 때 무작위 설치 번호와 지금 쓰는 판 번호만 IRIS 서버로 보냅니다(이 판에 맞는 안내를 받고, IRIS가 몇 대에서 쓰이는지 세는 데 씁니다).</span>
-        <span class="sub">대화 · 파일 · 폴더 이름 · 계정에 관한 것은 아무것도 보내지 않습니다.</span>
-        <span class="sub">지금 끄거나 나중에 설정 → 업데이트·정보에서 끌 수 있습니다.</span>
+        <span class="facts">
+          <span class="k">하는 일</span><span class="v">하루에 한 번 새 판과 공지가 있는지 확인합니다.</span>
+          <span class="k">보내는 것</span><span class="v">공지를 확인할 때 무작위 설치 번호와 지금 쓰는 판 번호만 IRIS 서버로 보냅니다(이 판에 맞는 안내를 받고, IRIS가 몇 대에서 쓰이는지 세는 데 씁니다).</span>
+          <span class="k">안 보내는 것</span><span class="v">대화 · 파일 · 폴더 이름 · 계정에 관한 것은 아무것도 보내지 않습니다.</span>
+          <span class="k">끄는 법</span><span class="v">지금 끄거나 나중에 설정 → 업데이트·정보에서 끌 수 있습니다.</span>
+        </span>
       </span></label>
       <div id="summary-note"></div>
       <div class="acts">
@@ -1318,7 +1333,16 @@ const LOGIN_STATE_TEXT = {
   'cli-done': '로그인됐습니다. 이 컴퓨터에 옮겨 담는 중입니다', done: '끝났습니다', failed: '아직 끝나지 않았습니다',
 };
 // 2.0.33: 검은 창·코드 붙여넣기 없음. 로그인은 창 없이 돌고 브라우저가 스스로 돌아온다(설계 조각 ②). 「다시 로그인」은 기다림 없이 바로 누른다.
-const LOGIN_BOX_TEXT = '「로그인」을 누르면 브라우저에 로그인 화면이 뜹니다(검은 창은 열리지 않습니다). 평소 쓰는 계정으로 로그인하고 「허용(Authorize)」을 누르면 브라우저가 저절로 돌아오고 이 화면이 다음으로 넘어갑니다. 코드를 복사해 붙여넣는 일은 없습니다.';
+// 2026-12-03(컴퓨터실 점검): 한 문단으로 이어지던 세 문장을 번호 걸음으로 놓는다 — 낱말은 그대로, 줄만 나눈다.
+const LOGIN_BOX_STEPS = [
+  '「로그인」을 누르면 브라우저에 로그인 화면이 뜹니다(검은 창은 열리지 않습니다).',
+  '평소 쓰는 계정으로 로그인하고 「허용(Authorize)」을 누르면 브라우저가 저절로 돌아오고 이 화면이 다음으로 넘어갑니다.',
+  '코드를 복사해 붙여넣는 일은 없습니다.',
+];
+function loginBoxHtml() { return '<ol class="steps">' + LOGIN_BOX_STEPS.map((t) => '<li>' + esc(t) + '</li>').join('') + '</ol>'; }
+// 「브라우저 열기」 상자 — 로그인 상자와 1년 열쇠 카드가 같은 글 · 같은 모양을 쓴다(주소는 부르는 쪽이 건다).
+const OPEN_BOX_ASK = '브라우저가 열리지 않았나요?';
+const OPEN_BOX_BUTTON = '브라우저 열기 ↗';
 let loginBoxesFor = '';
 let choiceEditing = false;   // 사용자가 체크 상자를 만지는 동안은 서버 상태로 덮어쓰지 않는다
 
@@ -1411,7 +1435,10 @@ let relayNoteShown = false;
 // 로그인이 끝나면 곧 ⑧ 로 넘어가므로, 같은 카드를 ⑧ 에서도 누를 수 있어야 한다.
 // ---------------------------------------------------------------------------
 const LONGKEY_TITLE = '1년 열쇠 받기(권장)';
-const LONGKEY_BODY = '유효 기간이 긴 열쇠를 받아 IRIS 창의 대화가 다시 로그인을 요구하는 일을 줄입니다. 브라우저 승인을 한 번 더 합니다. 나중에 IRIS 창의 설정 → 계정 · 보안에서도 받을 수 있습니다.';
+// 2026-12-03(컴퓨터실 점검): 한 문단이던 글을 꼬리표 줄 넷(무엇 · 할 일 · 저장 · 나중에)으로 놓는다 — 문장의 낱말은 그대로다.
+const LONGKEY_WHAT = '유효 기간이 긴 열쇠를 받아 IRIS 창의 대화가 다시 로그인을 요구하는 일을 줄입니다.';
+const LONGKEY_DO = '브라우저 승인을 한 번 더 합니다.';
+const LONGKEY_ALSO_LATER = '나중에 IRIS 창의 설정 → 계정 · 보안에서도 받을 수 있습니다.';
 // 어느 계정의 열쇠인가: 방금 로그인한 계정이 아니라 **브라우저에서 승인한 계정**의 것이 저장된다(이미 받아 둔 열쇠가 있으면 바뀐다).
 // 도구의 원래 동작이라 고치지 않고 알린다 — 누르기 전과 승인을 기다리는 동안 둘 다 보인다.
 const LONGKEY_ACCOUNT_NOTE = '브라우저에서 승인한 계정의 열쇠가 IRIS 창에 저장됩니다.';
@@ -1439,7 +1466,7 @@ function longKeyCardHtml(lk) {
   } else if (longKeyBusy(lk)) {
     // 승인 주소 링크 — 서버가 준 주소만, 그것도 Claude 승인 주소일 때만 건다.
     const link = typeof lk.url === 'string' && /^https:\/\/claude\.ai\/oauth\/authorize\?/.test(lk.url)
-      ? '<a class="open-link" target="_blank" rel="noopener" href="' + esc(lk.url) + '">브라우저가 열리지 않았으면 여기를 누르세요 ↗</a>' : '';
+      ? '<div class="open-box"><span class="q">' + esc(OPEN_BOX_ASK) + '</span><a class="open-link" target="_blank" rel="noopener" href="' + esc(lk.url) + '">' + esc(OPEN_BOX_BUTTON) + '</a></div>' : '';
     inner = '<p class="sub"><span class="warn">…</span> ' + esc(lk.message || '브라우저에 뜬 화면에서 「승인(Authorize)」을 한 번 눌러 주세요.') + '</p>' + link +
       '<p class="sub">' + esc(LONGKEY_ACCOUNT_NOTE) + '</p><p class="sub">' + esc(LONGKEY_WAIT_NOTE) + '</p>';
   } else if (lk.state === 'failed') {
@@ -1448,7 +1475,9 @@ function longKeyCardHtml(lk) {
   } else if (lk.skipped) {
     inner = '<p class="sub">' + esc(LONGKEY_LATER_TEXT) + '</p><div class="acts">' + btn('get', '지금 받기', 'ghost') + '</div>';
   } else {
-    inner = '<p class="sub">' + esc(LONGKEY_BODY) + '</p><p class="sub">' + esc(LONGKEY_ACCOUNT_NOTE) + '</p><p class="sub">' + esc(LONGKEY_SKIP_NOTE) + '</p>' +
+    const fact = (k, v) => '<span class="k">' + esc(k) + '</span><span class="v">' + esc(v) + '</span>';
+    inner = '<div class="facts">' + fact('무엇', LONGKEY_WHAT) + fact('할 일', LONGKEY_DO) + fact('저장', LONGKEY_ACCOUNT_NOTE) +
+      fact('나중에', LONGKEY_SKIP_NOTE + ' ' + LONGKEY_ALSO_LATER) + '</div>' +
       '<div class="acts">' + btn('get', '받기', 'go') + btn('later', '나중에', 'ghost') + '</div>';
   }
   return '<div class="longkey"><h4>' + esc(LONGKEY_TITLE) + '</h4>' + inner + '</div>';
@@ -1525,14 +1554,16 @@ function renderLoginBoxes(on) {
     $('login-boxes').innerHTML = providers.map((p) =>
       '<div class="login-box" id="lb-' + esc(p) + '">' +
         '<h3>' + esc(PROVIDER_LABEL[p] || p) + '</h3>' +
-        '<p class="sub" id="ltext-' + esc(p) + '">' + esc(LOGIN_BOX_TEXT) + '</p>' +
-        '<a class="open-link" id="llink-' + esc(p) + '" target="_blank" rel="noopener" hidden>브라우저가 열리지 않았으면 여기를 누르세요 ↗</a>' +
+        '<div class="sub ltext" id="ltext-' + esc(p) + '">' + loginBoxHtml() + '</div>' +
         '<div class="stage" id="lrow-' + esc(p) + '"></div>' +
         '<div class="acts">' +
           '<button class="go" id="btn-login-' + esc(p) + '">로그인</button>' +
           '<button class="ghost" id="btn-reopen-' + esc(p) + '" hidden>다시 로그인</button>' +
           (p === 'claude' ? '<button class="ghost" id="btn-redl-claude" hidden>Claude Code 다시 받기</button>' : '') +
         '</div>' +
+        // 「브라우저 열기」 상자 — 누른 단추 바로 아래에, 로그인이 진행 중이고 서버가 주소를 준 뒤에만 보인다(2026-12-03: 어두운 바탕의 파란 글씨 한 줄이 안 보였다).
+        '<div class="open-box" id="lopen-' + esc(p) + '" hidden><span class="q">' + esc(OPEN_BOX_ASK) + '</span>' +
+          '<a class="open-link" id="llink-' + esc(p) + '" target="_blank" rel="noopener">' + esc(OPEN_BOX_BUTTON) + '</a></div>' +
         // 2.0.66: 「1년 열쇠 받기(권장)」 카드 자리 — 클로드 상자에만, 로그인이 끝난 뒤에만 채워진다(renderLongKey).
         (p === 'claude' ? '<div id="longkey-claude"></div>' : '') +
       '</div>').join('');
@@ -1573,13 +1604,14 @@ function renderLoginBoxes(on) {
       else if (s.state === 'cli-done') text.innerHTML = relayWaitText(relaySec);
       else if (s.state === 'done') text.textContent = '이 구독은 끝났습니다.';
       else if (stalled && !s.url) text.innerHTML = LOGIN_STALLED_TEXT;
-      else text.textContent = LOGIN_BOX_TEXT;
+      else text.innerHTML = loginBoxHtml();
     }
     // 자동 복귀 주소 링크 — 서버가 준 주소(url)만 쓴다. 로그인이 진행 중일 때만 보인다.
     const link = $('llink-' + p);
     if (link) {
       const show = !!s.url && (s.state === 'waiting' || s.state === 'cli-done') && s.mode === 'piped';
-      link.hidden = !show;
+      const openBox = $('lopen-' + p);
+      if (openBox) openBox.hidden = !show;
       if (show && link.getAttribute('href') !== s.url) link.setAttribute('href', s.url);
     }
     const loginBtn = $('btn-login-' + p);

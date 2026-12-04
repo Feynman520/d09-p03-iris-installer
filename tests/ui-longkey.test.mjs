@@ -16,7 +16,11 @@ const grab = (re) => { const m = HTML.match(re); assert.ok(m, `index.html 에 ${
 const code = [
   grab(/const esc = \(s\) => [^\n]+/),
   grab(/const LONGKEY_TITLE = '[^']*';/),
-  grab(/const LONGKEY_BODY = '[^']*';/),
+  grab(/const OPEN_BOX_ASK = '[^']*';/),
+  grab(/const OPEN_BOX_BUTTON = '[^']*';/),
+  grab(/const LONGKEY_WHAT = '[^']*';/),
+  grab(/const LONGKEY_DO = '[^']*';/),
+  grab(/const LONGKEY_ALSO_LATER = '[^']*';/),
   grab(/const LONGKEY_ACCOUNT_NOTE = '[^']*';/),
   grab(/const LONGKEY_SKIP_NOTE = '[^']*';/),
   grab(/const LONGKEY_LATER_TEXT = '[^']*';/),
@@ -27,9 +31,12 @@ const code = [
   grab(/function longKeyDay\(v\) \{[\s\S]*?\n\}/),
   grab(/function longKeyCardHtml\(lk\) \{[\s\S]*?\n\}/),
   grab(/function longKeyReportLine\(lk, hk, subs\) \{[\s\S]*?\n\}/),
-  'Object.assign(this, { longKeyShown, longKeyBusy, longKeyDay, longKeyCardHtml, longKeyReportLine, LONGKEY_TITLE, LONGKEY_BODY, LONGKEY_ACCOUNT_NOTE, LONGKEY_SKIP_NOTE, LONGKEY_LATER_TEXT, LONGKEY_WAIT_NOTE });',
+  'Object.assign(this, { longKeyShown, longKeyBusy, longKeyDay, longKeyCardHtml, longKeyReportLine, LONGKEY_TITLE, LONGKEY_WHAT, LONGKEY_DO, LONGKEY_ALSO_LATER, LONGKEY_ACCOUNT_NOTE, LONGKEY_SKIP_NOTE, LONGKEY_LATER_TEXT, LONGKEY_WAIT_NOTE, OPEN_BOX_ASK, OPEN_BOX_BUTTON });',
 ].join('\n');
 const ctx = {}; vm.createContext(ctx); vm.runInContext(code, ctx);
+// 2026-12-03(컴퓨터실 점검 — 사용자가 고른 「꼬리표 줄」): 한 문단이던 본문이 세 문장으로 나뉘어 꼬리표 줄에 놓인다.
+// 이어 붙이면 2.0.66 부터의 글 그대로다(낱말을 바꾸지 않았다).
+const BODY = [ctx.LONGKEY_WHAT, ctx.LONGKEY_DO, ctx.LONGKEY_ALSO_LATER].join(' ');
 
 const APPROVE_URL = 'https://claude.ai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A51234%2Fcallback&state=s&login_hint=x';
 const idle = { offered: true, state: 'idle', skipped: false, url: null, message: null };
@@ -47,9 +54,18 @@ test('카드는 서버가 낼 수 있다고 한 때에만 보인다 — 클로�
 test('처음 모습: 제목 "1년 열쇠 받기(권장)" · 정해진 글 · 「받기」와 「나중에」', () => {
   const html = ctx.longKeyCardHtml(idle);
   assert.equal(ctx.LONGKEY_TITLE, '1년 열쇠 받기(권장)');
-  assert.equal(ctx.LONGKEY_BODY, '유효 기간이 긴 열쇠를 받아 IRIS 창의 대화가 다시 로그인을 요구하는 일을 줄입니다. 브라우저 승인을 한 번 더 합니다. 나중에 IRIS 창의 설정 → 계정 · 보안에서도 받을 수 있습니다.');
+  assert.equal(BODY, '유효 기간이 긴 열쇠를 받아 IRIS 창의 대화가 다시 로그인을 요구하는 일을 줄입니다. 브라우저 승인을 한 번 더 합니다. 나중에 IRIS 창의 설정 → 계정 · 보안에서도 받을 수 있습니다.');
   assert.ok(html.includes(`<h4>${ctx.LONGKEY_TITLE}</h4>`));
-  assert.ok(html.includes(ctx.LONGKEY_BODY));
+  // 꼬리표 줄 넷: 무엇 · 할 일 · 저장 · 나중에 — 이 순서, 이 짝.
+  const rows = [...html.matchAll(/<span class="k">([^<]*)<\/span><span class="v">([^<]*)<\/span>/g)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(rows, [
+    ['무엇', ctx.LONGKEY_WHAT],
+    ['할 일', ctx.LONGKEY_DO],
+    ['저장', ctx.LONGKEY_ACCOUNT_NOTE],
+    ['나중에', ctx.LONGKEY_SKIP_NOTE + ' ' + ctx.LONGKEY_ALSO_LATER],
+  ]);
+  assert.equal((html.match(/<div class="facts">/g) || []).length, 1);
+  assert.doesNotMatch(html, /<p class="sub">/, '처음 모습에는 글로만 이어지는 문단이 없다');
   assert.match(html, /받지 않아도 설치는 그대로 끝납니다/);
   assert.deepEqual(buttons(html), ['get:받기', 'later:나중에']);
 });
@@ -57,17 +73,17 @@ test('처음 모습: 제목 "1년 열쇠 받기(권장)" · 정해진 글 · 「
 const EVERY_CARD = [idle, { ...idle, skipped: true }, { offered: true, state: 'starting' }, { offered: true, state: 'approve', url: APPROVE_URL }, { offered: true, state: 'done' }, { offered: true, state: 'failed' }];
 
 test('글은 장담하지 않는다 — "1년 동안 … 나오지 않습니다" 같은 말이 화면 글 어디에도 없다', () => {
-  const all = [ctx.LONGKEY_TITLE, ctx.LONGKEY_BODY, ctx.LONGKEY_ACCOUNT_NOTE, ctx.LONGKEY_SKIP_NOTE, ctx.LONGKEY_LATER_TEXT, ctx.LONGKEY_WAIT_NOTE, ...EVERY_CARD.map((x) => ctx.longKeyCardHtml(x))].join('\n');
+  const all = [ctx.LONGKEY_TITLE, BODY, ctx.LONGKEY_ACCOUNT_NOTE, ctx.LONGKEY_SKIP_NOTE, ctx.LONGKEY_LATER_TEXT, ctx.LONGKEY_WAIT_NOTE, ...EVERY_CARD.map((x) => ctx.longKeyCardHtml(x))].join('\n');
   for (const promise of [/1년 동안/, /나오지 않습니다/, /다시 로그인하지 않/, /로그인이 필요 없/, /절대/, /영구/]) assert.doesNotMatch(all, promise);
   assert.match(all, /줄입니다/, '"줄인다"고만 말한다');
 });
 
 test('글의 범위: 받는 것은 IRIS 창의 대화가 쓰는 열쇠라고만 말한다 — 계정 연결(중계기)의 계정이 바뀐다는 말이 없다', () => {
-  const all = [ctx.LONGKEY_TITLE, ctx.LONGKEY_BODY, ctx.LONGKEY_ACCOUNT_NOTE, ctx.LONGKEY_SKIP_NOTE, ctx.LONGKEY_LATER_TEXT, ctx.LONGKEY_WAIT_NOTE, ...EVERY_CARD.map((x) => ctx.longKeyCardHtml(x)),
+  const all = [ctx.LONGKEY_TITLE, BODY, ctx.LONGKEY_ACCOUNT_NOTE, ctx.LONGKEY_SKIP_NOTE, ctx.LONGKEY_LATER_TEXT, ctx.LONGKEY_WAIT_NOTE, ...EVERY_CARD.map((x) => ctx.longKeyCardHtml(x)),
     ctx.longKeyReportLine({ offered: true, state: 'done', expiresAt: 1 }, null, ['claude']), ctx.longKeyReportLine(null, null, ['claude'])].join('\n');
   assert.doesNotMatch(all, /중계기|계정 연결|TeamClaude|두 자리|한 자리/);
-  assert.match(ctx.LONGKEY_BODY, /IRIS 창의 대화가 다시 로그인을 요구하는 일을 줄입니다/);
-  assert.match(ctx.LONGKEY_BODY, /IRIS 창의 설정 → 계정 · 보안에서도 받을 수 있습니다/);
+  assert.match(BODY, /IRIS 창의 대화가 다시 로그인을 요구하는 일을 줄입니다/);
+  assert.match(BODY, /IRIS 창의 설정 → 계정 · 보안에서도 받을 수 있습니다/);
 });
 
 test('어느 계정의 열쇠인가를 알린다: "브라우저에서 승인한 계정의 열쇠가 IRIS 창에 저장됩니다" — 누르기 전과 승인 대기 중에 보인다', () => {
@@ -87,9 +103,14 @@ test('「나중에」를 누른 뒤: 접힌 한 줄 + 「지금 받기」 — �
   assert.deepEqual(buttons(html), ['get:지금 받기']);
 });
 
-test('승인 대기: 서버가 준 글 + 「브라우저가 열리지 않았으면 여기」 링크. 단추는 없다(두 번 띄우지 않게)', () => {
+test('승인 대기: 서버가 준 글 + 「브라우저가 열리지 않았나요?」 상자와 「브라우저 열기」 링크. 단추는 없다(두 번 띄우지 않게)', () => {
   const html = ctx.longKeyCardHtml({ offered: true, state: 'approve', url: APPROVE_URL, message: '브라우저에 뜬 화면에서 「승인(Authorize)」을 한 번 눌러 주세요.' });
   assert.match(html, /승인\(Authorize\)/);
+  // 2026-12-03(컴퓨터실 점검): 어두운 바탕의 파란 글씨 한 줄이 보이지 않았다 → 물음 한 줄 + 단추 모양 링크가 든 상자.
+  assert.equal(ctx.OPEN_BOX_ASK, '브라우저가 열리지 않았나요?');
+  assert.equal(ctx.OPEN_BOX_BUTTON, '브라우저 열기 ↗');
+  assert.match(html, /<div class="open-box"><span class="q">브라우저가 열리지 않았나요\?<\/span><a class="open-link" target="_blank" rel="noopener" href="[^"]+">브라우저 열기 ↗<\/a><\/div>/);
+  assert.doesNotMatch(html, /여기를 누르세요/, '옛 글씨 링크는 남지 않는다');
   assert.ok(html.includes(`href="${APPROVE_URL.replace(/&/g, '&amp;')}"`), '주소는 글자로만(esc) 넣는다');
   assert.match(html, /target="_blank" rel="noopener"/);
   assert.match(html, /하지 않아도 지금 로그인과 설치는 그대로/);

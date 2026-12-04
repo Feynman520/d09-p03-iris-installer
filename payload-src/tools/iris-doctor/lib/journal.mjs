@@ -27,6 +27,7 @@ export function note({ root, kind, now = Date.now(), ...f }) {
   for (const k of ['from', 'service', 'what', 'outcome', 'why', 'case', 'checkup']) { const v = word(f[k]); if (v) line[k] = v; }
   if (line.from && !FROM.includes(line.from)) delete line.from;
   if (typeof f.ok === 'boolean') line.ok = f.ok;
+  if (f.symptom === true) line.symptom = true; // 사용자가 증상을 적고 시작한 치료인가(적었는지만 — 적은 글은 그 치료의 진료 기록에만 남는다)
   for (const k of ['okCount', 'warn', 'bad', 'unknown', 'skipped']) { const v = count(f[k]); if (v !== null) line[k] = v; }
   if (Array.isArray(f.badIds)) line.badIds = f.badIds.map(word).filter(Boolean).slice(0, 20);
   try { const file = journalFile(root); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.appendFileSync(file, `${JSON.stringify(line)}\n`); return true; } catch { return false; }

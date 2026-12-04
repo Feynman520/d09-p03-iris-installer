@@ -37,6 +37,14 @@ export function readTail(file, maxBytes = 16 * 1024) {
   } catch { return null; } finally { if (fd !== null) try { fs.closeSync(fd); } catch {} }
 }
 
+/** .cmd 전달 파일 글에서 "그 파일 옆의 자리"를 가리키는 따옴표 글을 읽어 낸다(상대 자리들). 두 모양을 안다:
+ *  "%~dp0…"(손으로 쓴 것 · 옛 npm) · "%dp0%\…"(npm 이 지금 만드는 것 — `SET dp0=%~dp0` 로 옮겨 담은 뒤 쓴다).
+ *  검진(checks/system.mjs)과 실행(launch.mjs resolveAgent)이 이 식 하나를 쓴다 — 한쪽만 아는 모양이 생기지 않게
+ *  (2026-12-03 현장: 설치본의 codex.cmd 가 뒤의 모양이라 검진은 "모름", 코덱스 연결은 "프로그램 없음"으로 멈췄다).
+ *  글만 읽는 식이라 읽기 전용 쪽(이 파일)에 둔다 — 검진은 쓰는 쪽 모듈(home · link · launch · commands)을 불러오지 않는다. */
+export const CMD_REF = /"(?:%~dp0|%dp0%)\\?([^"%]+)"/g;
+export const cmdRelRefs = (text) => [...String(text || '').matchAll(CMD_REF)].map((m) => m[1]);
+
 export function fileInfo(file) {
   try { const st = fs.statSync(file); return { exists: true, isDir: st.isDirectory(), size: st.size, mtime: st.mtime.toISOString() }; } catch { return { exists: false }; }
 }

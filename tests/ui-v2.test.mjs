@@ -112,6 +112,37 @@ test('ui/index.html: 로그인 실패 4종·기다림 없는 다시 로그인·�
   assert.ok(src.includes('별밭 아이콘'), '요약에 아이콘 한 줄이 있다');
 });
 
+// 2026-12-03 컴퓨터실 점검(사용자 신고): 「로그인」을 누른 뒤의 "브라우저가 안 열리면" 링크가 어두운 바탕에 브라우저 기본 파란
+// 글씨 한 줄이라 보이지 않았다(링크 색 규칙이 없었다). 사용자가 고른 모양 = 단추 줄 아래의 안내 상자 + 단추 모양 링크,
+// 로그인 상자의 설명 세 문장은 번호 걸음. 낱말은 그대로다.
+test('ui/index.html: 로그인 상자 — 「브라우저 열기」는 상자 + 단추 모양 링크, 설명은 번호 걸음(낱말 그대로)', () => {
+  const src = html();
+  // ① 링크의 색과 모양은 화면이 정한다 — 브라우저 기본 색에 맡기지 않는다.
+  const rule = /\na\.open-link \{([^}]*)\}/.exec(src)?.[1] ?? '';
+  assert.match(rule, /color: var\(--iris\)/, '링크 글자 색');
+  assert.match(rule, /border: 1px solid/, '단추처럼 테두리');
+  assert.match(rule, /text-decoration: none/);
+  assert.match(src, /\n\.open-box \{[^}]*background: var\(--raised\)/, '안내 상자');
+  // ② 상자는 단추 줄(.acts) 뒤에 있고, 처음에는 숨어 있으며, 주소는 서버가 준 것만 건다.
+  const box = /'<div class="open-box" id="lopen-' \+ esc\(p\) \+ '" hidden><span class="q">' \+ esc\(OPEN_BOX_ASK\) \+ '<\/span>' \+\s*'<a class="open-link" id="llink-' \+ esc\(p\) \+ '" target="_blank" rel="noopener">' \+ esc\(OPEN_BOX_BUTTON\) \+ '<\/a><\/div>'/.exec(src);
+  assert.ok(box, '상자의 꼴');
+  assert.ok(src.indexOf("'<button class=\"go\" id=\"btn-login-'") < box.index, '「로그인」 단추 아래');
+  assert.ok(src.includes("const OPEN_BOX_ASK = '브라우저가 열리지 않았나요?';") && src.includes("const OPEN_BOX_BUTTON = '브라우저 열기 ↗';"));
+  assert.ok(src.includes("      if (openBox) openBox.hidden = !show;"), '보이는 조건은 그대로(진행 중 + 주소 + 창 없는 로그인)');
+  assert.ok(src.includes("      const show = !!s.url && (s.state === 'waiting' || s.state === 'cli-done') && s.mode === 'piped';"));
+  assert.ok(!src.includes('여기를 누르세요'), '옛 글씨 링크는 남지 않는다');
+  assert.ok(!/<a [^>]*href="' \+ esc\((?!lk\.url)/.test(src.slice(box.index, box.index + box[0].length)), '상자 안에 고정 주소가 없다');
+  // ③ 설명 세 문장 = 번호 걸음. 이어 붙이면 2.0.33 부터의 글 그대로다.
+  const steps = /const LOGIN_BOX_STEPS = \[\n((?:  '[^'\n]*',\n){3})\];/.exec(src)?.[1] ?? '';
+  const list = [...steps.matchAll(/  '([^'\n]*)',\n/g)].map((m) => m[1]);
+  assert.equal(list.join(' '), '「로그인」을 누르면 브라우저에 로그인 화면이 뜹니다(검은 창은 열리지 않습니다). 평소 쓰는 계정으로 로그인하고 「허용(Authorize)」을 누르면 브라우저가 저절로 돌아오고 이 화면이 다음으로 넘어갑니다. 코드를 복사해 붙여넣는 일은 없습니다.');
+  assert.ok(src.includes("function loginBoxHtml() { return '<ol class=\"steps\">' + LOGIN_BOX_STEPS.map((t) => '<li>' + esc(t) + '</li>').join('') + '</ol>'; }"));
+  assert.ok(src.includes("'<div class=\"sub ltext\" id=\"ltext-' + esc(p) + '\">' + loginBoxHtml() + '</div>'"), '처음 그릴 때');
+  assert.ok(src.includes('      else text.innerHTML = loginBoxHtml();'), '다시 그릴 때');
+  assert.ok(!src.includes('LOGIN_BOX_TEXT'), '한 문단짜리 옛 상수는 남지 않는다');
+  assert.match(src, /\nol\.steps > li::before \{ content: counter\(s\);/, '번호 표시');
+});
+
 test('ui/index.html: 복원은 GET /api/state의 step으로 첫 화면을 정한다', () => {
   const src = html();
   assert.ok(/STEPS\.indexOf\(st\.step\)/.test(src), 'state.step으로 첫 화면을 고른다');

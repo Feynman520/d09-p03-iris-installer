@@ -12,6 +12,7 @@ import net from 'node:net';
 import dns from 'node:dns/promises';
 import { spawn, spawnSync } from 'node:child_process';
 import { doctorPaths, readJsonFile, inDoctorHome, CODEX_NEXT_RE } from './home.mjs';
+import { cmdRelRefs } from './context.mjs';
 
 const exists = (p) => { try { return fs.existsSync(p); } catch { return false; } };
 const isFile = (p) => { try { return fs.statSync(p).isFile(); } catch { return false; } };
@@ -110,10 +111,10 @@ export function buildEnv({ kind, baseEnv = process.env, paths, token = null, nod
   return env;
 }
 
-/** .cmd 전달 파일이 가리키는 자리들("%~dp0…")을 읽는다. */
+/** .cmd 전달 파일이 가리키는 자리들을 읽는다(읽는 식 = context.mjs cmdRelRefs — 검진과 같은 것). */
 function cmdRefs(cmdFile) {
   let text; try { text = fs.readFileSync(cmdFile, 'utf8'); } catch { return []; }
-  return [...text.matchAll(/"%~dp0\\?([^"%]+)"/g)].map((m) => path.join(path.dirname(cmdFile), m[1]));
+  return cmdRelRefs(text).map((rel) => path.join(path.dirname(cmdFile), rel));
 }
 function findOnPath(env, names) {
   const raw = (ci(env).get('path') || ['', ''])[1];
@@ -260,7 +261,7 @@ export const CODEX_PINS = ['-c', 'model_provider="openai"', '-c', 'forced_login_
  * 에이전트를 띄운다. 자기 점검에 걸리면 띄우지 않고 { blocked: [문제…] } 를 돌려준다.
  * capture=true 면 출력을 모아 돌려준다(짧은 확인 호출용), 아니면 이 터미널에 그대로 잇는다(대화용).
  */
-export async function runAgent({ kind, root, toolsDir = null, args = [], baseEnv = process.env, card = null, capture = true, timeoutMs = 120_000, spawnFn = spawn, now = Date.now(), codexHomeDir = null, isolate = true, helpText = null, purpose = 'run', lookup = undefined, cwd = null }) {
+export async function runAgent({ kind, root, toolsDir = null, args = [], baseEnv = process.env, card = null, capture = true, timeoutMs = 120_000, spawnFn = spawn, now = Date.now(), codexHomeDir = null, isolate = true, helpText = null, purpose = 'run', lookup = undefined, cwd = null, control = null }) {
   // isolate = true 평소 설정을 모두 뗀다(지침 · 훅 · 플러그인까지) / 'hooks' = 치료 실행용: Doctor 전용 설정 폴더의 훅(가드)은 돌게 둔다(--safe-mode 를 빼고 나머지 격리 인자는 그대로)
   // cwd = 작업 폴더를 바꾼다(치료 실행은 IRIS 폴더 밖에서 돈다 — 프로젝트 지침이 끼지 않게). 없으면 Doctor 의 작업 폴더.
   // codexHomeDir = 바꾸는 중인 코덱스 후보 폴더로 띄운다(Doctor 집 바로 아래의 후보 폴더만 받는다)
@@ -286,25 +287,40 @@ export async function runAgent({ kind, root, toolsDir = null, args = [], baseEnv
     args = [...CODEX_PINS, ...args];
   }
   return new Promise((resolve) => {
-    let out = '', err = '', done = false, child, timedOut = false, giveUp = null;
+    let out = '', err = '', done = false, child, timedOut = false, giveUp = null, stopped = null;
     const finish = (r) => { if (done) return; done = true; clearTimeout(timer); clearTimeout(giveUp); resolve(r); };
     const stillAlive = () => { try { process.kill(child.pid, 0); return true; } catch (e) { return e?.code === 'EPERM'; } };
     // 시간이 지나면 우리가 띄운 그 프로세스와 그 자식들만 끈다(번호로 — 이름으로 끄지 않는다). 끝난 것을 확인한 뒤 돌려준다(작업 폴더를 쥔 채 남지 않게).
     // 5초 안에 끝났다는 신호가 없으면 돌려주되, 아직 살아 있는지를 alive 로 알린다(살아 있으면 부른 쪽이 그 연결의 파일을 치우지 않는다).
     // 화면에 그대로 잇는 실행(로그인 등)에도 같은 시간 제한을 건다 — 끝없이 기다리며 연결 잠금을 쥐고 있지 않게.
-    const timer = timeoutMs > 0 ? setTimeout(() => {
-      timedOut = true;
+    const killTree = () => {
       const taskkill = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe');
       try { if (child?.pid) spawnSync(taskkill, ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, timeout: 10000, stdio: 'ignore' }); } catch {}
       try { child?.kill(); } catch {}
+    };
+    const timer = timeoutMs > 0 ? setTimeout(() => {
+      if (stopped) return;
+      timedOut = true;
+      killTree();
       giveUp = setTimeout(() => finish({ timeout: true, out, alive: child?.pid ? stillAlive() : false }), 5000);
     }, timeoutMs) : null;
+    // control.stop(까닭) = 부른 쪽이 도중에 끝낸다(창 안 계정 연결의 「취소」 · 「브라우저 다시 열기」 — lib/connect.mjs).
+    // 시간 제한과 같은 방식이다: 우리가 띄운 그 프로세스와 그 자식만 번호로 끄고, 끝난 것을 확인한 뒤 { stopped: 까닭 } 으로 돌려준다.
+    if (control && typeof control === 'object') {
+      control.stop = (reason = 'stopped') => {
+        if (done || stopped || timedOut) return false;
+        stopped = String(reason);
+        killTree();
+        giveUp = setTimeout(() => finish({ stopped, out, alive: child?.pid ? stillAlive() : false }), 5000);
+        return true;
+      };
+    }
     timer?.unref?.();
     try {
       child = spawnFn(agent.exe, [...agent.preArgs, ...args], { cwd: cwd && path.isAbsolute(cwd) && exists(cwd) ? cwd : paths.work, env, windowsHide: capture, shell: false, stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit' });
       if (capture) { child.stdout.on('data', (d) => { if (out.length < 2_000_000) out += d.toString('utf8'); }); child.stderr.on('data', (d) => { if (err.length < 200_000) err += d.toString('utf8'); }); }
       child.on('error', (e) => finish({ error: String(e?.code || 'spawn') }));
-      child.on('close', (code) => finish(timedOut ? { timeout: true, out, alive: false } : { code, out, err }));
+      child.on('close', (code) => finish(stopped ? { stopped, out, alive: false } : timedOut ? { timeout: true, out, alive: false } : { code, out, err }));
     } catch (e) { finish({ error: String(e?.code || 'spawn') }); }
   });
 }

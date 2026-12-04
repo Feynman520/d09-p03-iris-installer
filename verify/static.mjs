@@ -10,6 +10,7 @@ import { sanitize } from '../build/sanitize.mjs';
 import { loadRules, splitRepoStackPointers } from '../build/rules.mjs';
 import { agentShim } from '../installer/lib/shims.mjs';
 import { doctorBundleProblems, doctorTrustProblems, DOCTOR_PART_ZIP } from './doctor-bundle.mjs';
+import { bundledConsoleHost } from './console-host.mjs';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -289,6 +290,16 @@ async function main() {
     // it explicitly; this check proves the zip that was packed has it.
     let electronOk = false;
     let electronDetail = ptyDetail;
+    // ㉔ (2026-12-03 computer-lab report: a Codex session drops a while after
+    // it opens on Windows 10) IRIS 창 now starts sessions on the newer console
+    // host that node-pty ships (conpty/conpty.dll + conpty/OpenConsole.exe,
+    // P01 daemon/pty-host.mjs). If either file is missing next to a conpty.node
+    // the loader may pick, the window silently falls back to the Windows 10
+    // built-in host and the fix never takes effect -- with no error anywhere.
+    // Same rule as pty-host.mjs bundledHostFiles(): every loader location that
+    // has conpty.node must have both files, and at least one location must.
+    let hostOk = false;
+    let hostDetail = ptyDetail;
     if (fs.existsSync(faceZipPath)) {
       const faceTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'iris-verify-face-'));
       try {
@@ -307,12 +318,16 @@ async function main() {
         electronDetail = electronOk
           ? `${electronExe} (${(fs.statSync(electronExe).size / 1048576).toFixed(1)} MB)`
           : `node_modules/electron/dist/electron.exe missing or tiny inside ${faceZipPath} -- Face would open in a browser tab`;
+        const host = bundledConsoleHost(facePtyDir);
+        hostOk = host.ok;
+        hostDetail = host.detail;
       } finally {
         fs.rmSync(faceTmpDir, { recursive: true, force: true });
       }
     }
     record('⑤ node-pty native binary in shipped zip', ptyOk, ptyDetail);
     record('⑳ electron.exe in shipped face zip (IRIS 창 = Electron, not a browser tab)', electronOk, electronDetail);
+    record('㉔ bundled console host in shipped face zip (conpty.dll + OpenConsole.exe beside every conpty.node)', hostOk, hostDetail);
 
     // ⑥ shim template parity -- P01 daemon/wake.mjs re-implements P02
     // installer/lib/shims.mjs's agentShim() byte-for-byte (it cannot import

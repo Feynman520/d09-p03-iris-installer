@@ -145,7 +145,9 @@ function writeContext(workDir, ctx, extra) {
   fs.writeFileSync(path.join(workDir, 'context.json'), JSON.stringify(data, null, 2));
 }
 
-async function call({ kind, ctx, run, args, timeoutMs, runFn, model = null }) {
+// control = 부른 쪽이 도중에 끝낼 손잡이(창 안 치료의 「그만두기 · 멈추기」 — lib\treat\flow.mjs withStop). runAgent 가 control.stop 을 달아 준다:
+//   당기면 우리가 띄운 그 프로세스와 그 자식만 번호로 끝내고 { ok:false, why:'stopped', alive } 로 돌아온다(시간 제한과 같은 길).
+async function call({ kind, ctx, run, args, timeoutMs, runFn, model = null, control = null }) {
   const card = readCard(ctx.root, kind);
   if (!card) return { ok: false, why: 'no-card' };
   run.installHook(kind);
@@ -155,9 +157,10 @@ async function call({ kind, ctx, run, args, timeoutMs, runFn, model = null }) {
   const m = typeof want === 'string' && /^[a-z0-9][a-z0-9._-]{0,60}$/i.test(want) ? want : null;
   const full = kind === 'claude' ? [...args.claude, ...(m ? ['--model', m] : [])] : [...args.codex.slice(0, -1), ...(m ? ['-m', m] : []), '-o', out, args.codex.at(-1)];
   let r;
-  try { r = await (runFn || runAgent)({ kind, root: ctx.root, toolsDir: ctx.layout === 'installed' ? ctx.toolsDir : null, args: full, card, capture: true, timeoutMs, isolate: 'hooks', cwd: run.workDir, ...(run.spawnFn ? { spawnFn: run.spawnFn } : {}), ...(ctx.env ? { baseEnv: ctx.env } : {}) }); }
+  try { r = await (runFn || runAgent)({ kind, root: ctx.root, toolsDir: ctx.layout === 'installed' ? ctx.toolsDir : null, args: full, card, capture: true, timeoutMs, isolate: 'hooks', cwd: run.workDir, ...(run.spawnFn ? { spawnFn: run.spawnFn } : {}), ...(ctx.env ? { baseEnv: ctx.env } : {}), ...(control ? { control } : {}) }); }
   catch { return { ok: false, why: 'failed' }; }
   if (r.blocked) return { ok: false, why: 'blocked', problems: r.blocked };
+  if (r.stopped) return { ok: false, why: 'stopped', alive: !!r.alive };
   if (r.timeout) return { ok: false, why: 'timeout', alive: !!r.alive };
   if (r.error || r.code !== 0) return { ok: false, why: 'failed' };
   let text = String(r.out || '');
@@ -166,13 +169,13 @@ async function call({ kind, ctx, run, args, timeoutMs, runFn, model = null }) {
   return { ok: true, text };
 }
 
-/** 원인 찾기(읽기만). → { ok:true, plan } | { ok:false, why: 'no-card' | 'blocked' | 'timeout' | 'failed' | 'unparsed', problems? } */
-export async function agentDiagnose({ kind, ctx, run, report, mechanical = null, symptom = null, runFn = null }) {
+/** 원인 찾기(읽기만). → { ok:true, plan } | { ok:false, why: 'no-card' | 'blocked' | 'timeout' | 'stopped' | 'failed' | 'unparsed', problems? } */
+export async function agentDiagnose({ kind, ctx, run, report, mechanical = null, symptom = null, runFn = null, control = null }) {
   run.setMode('diagnose');
   const sx = symptom ? line(symptom, 400) : null; // 사용자가 적은 글도 열쇠 · 이메일 모양을 가린 뒤에만 에이전트에게 준다(자료 파일 · 지시문 모두)
   writeContext(run.workDir, ctx, { report, mechanical, symptom: sx });
   const prompt = diagnosePrompt({ symptom: sx });
-  const r = await call({ kind, ctx, run, timeoutMs: DIAGNOSE_LIMIT_MS, runFn, args: {
+  const r = await call({ kind, ctx, run, timeoutMs: DIAGNOSE_LIMIT_MS, runFn, control, args: {
     claude: ['-p', prompt, '--permission-mode', 'plan', '--disallowedTools', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit'],
     codex: ['exec', '--skip-git-repo-check', '-s', 'read-only', '--dangerously-bypass-hook-trust', '-C', run.workDir, prompt],
   } });
@@ -182,11 +185,11 @@ export async function agentDiagnose({ kind, ctx, run, report, mechanical = null,
 }
 
 /** 치료 실행 한 번(방법 하나). → { ok:true, result } | { ok:false, why, problems?, alive? } */
-export async function agentTreat({ kind, ctx, run, report, plan, history = [], attempt = 1, runFn = null }) {
+export async function agentTreat({ kind, ctx, run, report, plan, history = [], attempt = 1, runFn = null, control = null }) {
   run.setMode('treat');
   writeContext(run.workDir, ctx, { report, plan, history });
   const prompt = treatPrompt({ attempt });
-  const r = await call({ kind, ctx, run, timeoutMs: TREAT_LIMIT_MS, runFn, args: {
+  const r = await call({ kind, ctx, run, timeoutMs: TREAT_LIMIT_MS, runFn, control, args: {
     claude: ['-p', prompt, '--permission-mode', 'bypassPermissions'],
     codex: ['exec', '--skip-git-repo-check', '-s', 'danger-full-access', '--dangerously-bypass-hook-trust', '-C', run.workDir, prompt],
   } });

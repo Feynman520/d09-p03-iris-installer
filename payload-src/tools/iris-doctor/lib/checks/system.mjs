@@ -1,7 +1,7 @@
 // 검진 묶음: 열쇠 · 창 · 프로그램 · 연결 설정 · 다시 열기와 시작 · 자원 · 업데이트 흔적 · Doctor 준비. 전부 읽기만.
 import path from 'node:path';
 import { finding } from '../report.mjs';
-import { sharedPs } from '../context.mjs';
+import { sharedPs, cmdRelRefs } from '../context.mjs';
 import { ownerFinding } from './relay.mjs';
 
 const DAY = 86400_000;
@@ -143,7 +143,7 @@ export async function checkPrograms(ctx) {
     const p = found[k];
     if (!p || !/\.cmd$/i.test(p)) continue;
     const text = ctx.readText(p, 64 * 1024);
-    const refs = text ? [...text.matchAll(/"%~dp0\\?([^"%]+)"/g)].map((m) => m[1]).filter((rel) => !/(^|[\\/])node\.exe$/i.test(rel)) : [];
+    const refs = text ? cmdRelRefs(text).filter((rel) => !/(^|[\\/])node\.exe$/i.test(rel)) : [];
     if (!refs.length) hollow[k] = 'unparsed';
     else if (!refs.every((rel) => ctx.exists(path.join(path.dirname(p), rel)))) hollow[k] = 'missing';
   }

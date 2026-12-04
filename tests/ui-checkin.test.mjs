@@ -26,6 +26,8 @@ const SENTENCES = [
   '대화 · 파일 · 폴더 이름 · 계정에 관한 것은 아무것도 보내지 않습니다.',
   '지금 끄거나 나중에 설정 → 업데이트·정보에서 끌 수 있습니다.',
 ];
+// 문장 앞의 꼬리표(2026-12-03 사용자가 고른 모양) — 문장과 같은 순서.
+const LABELS = ['하는 일', '보내는 것', '안 보내는 것', '끄는 법'];
 
 test('⑤ 요약 화면: 켜진 체크 하나와 알림 글 전문이 「만들어질 작업 폴더」 아래 · 단추 줄 위에 있다', () => {
   const c = card('summary');
@@ -34,10 +36,16 @@ test('⑤ 요약 화면: 켜진 체크 하나와 알림 글 전문이 「만들�
   assert.ok(block, '화면의 다른 체크와 같은 모양(label.pick)');
   assert.match(block, /<input type="checkbox" id="sum-checkin" checked>/, '켜진 채로 시작');
   assert.ok(block.includes(`<b>${TITLE}</b>`), '제목');
-  for (const s of SENTENCES) assert.ok(block.includes(`<span class="sub">${s}</span>`), `본문 문장: ${s.slice(0, 24)}…`);
-  // 글은 제목 + 네 문장이 전부다(줄을 나눴을 뿐, 덧붙이거나 뺀 낱말이 없다).
+  // 2026-12-03(컴퓨터실 점검 — 사용자가 고른 「꼬리표 줄」): 문장마다 앞에 꼬리표 낱말 하나. 문장의 낱말은 그대로다.
+  SENTENCES.forEach((s, i) => assert.ok(block.includes(`<span class="k">${LABELS[i]}</span><span class="v">${s}</span>`), `꼬리표 + 본문 문장: ${LABELS[i]} · ${s.slice(0, 24)}…`));
+  assert.equal((block.match(/<span class="k">/g) || []).length, LABELS.length, '꼬리표는 넷뿐');
+  assert.equal((block.match(/<span class="facts">/g) || []).length, 1, '꼬리표 줄 묶음 하나');
+  // 글은 제목 + (꼬리표 + 문장) 넷이 전부다(덧붙이거나 뺀 낱말이 없다).
   const text = block.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-  assert.equal(text, [TITLE, ...SENTENCES].join(' '));
+  assert.equal(text, [TITLE, ...SENTENCES.flatMap((s, i) => [LABELS[i], s])].join(' '));
+  // 꼬리표를 뺀 글은 사용자가 정한 네 문장 그대로다.
+  const body = block.replace(/<span class="k">[^<]*<\/span>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  assert.equal(body, [TITLE, ...SENTENCES].join(' '));
 
   // 자리: 폴더 미리보기 뒤, 알림 칸 · 단추 줄 앞. 요약 카드에 체크는 이것 하나뿐이다.
   const at = (s) => c.indexOf(s);
@@ -63,8 +71,9 @@ test('⑤ 요약 화면의 기존 요소는 글자까지 그대로다', () => {
     '<button class="ghost" id="btn-back-summary">이전</button>',
     '<button class="go" id="btn-summary">이대로 설치 시작</button>',
   ]) assert.ok(c.includes(line), `바뀌었다: ${line.slice(0, 60)}…`);
-  // 새 모양(CSS)을 더하지 않았다 — 있던 label.pick · .sub 를 쓴다.
+  // 이 체크만을 위한 모양(CSS)은 없다 — 있던 label.pick 과, 1년 열쇠 카드와 함께 쓰는 꼬리표 줄(.facts)을 쓴다.
   assert.doesNotMatch(html, /sum-checkin\s*\{|#sum-checkin/);
+  assert.match(html, /\n\.facts \{ display: grid;/, '꼬리표 줄의 모양은 공용 규칙 하나');
 });
 
 test('「이대로 설치 시작」은 체크 값을 요약 확인 요청에 싣고, 복원은 끄고 확인한 기록이 있을 때만 끈다', () => {

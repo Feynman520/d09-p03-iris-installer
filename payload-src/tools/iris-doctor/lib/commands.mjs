@@ -29,20 +29,23 @@ function statusText(root, now) {
 }
 
 /** 연결된(또는 후보) 계정으로 짧은 요청을 한 번 보낸다. → { ok } | { blocked: [...] } | { ok:false, guess, alive } */
-export async function probeOnce({ kind, root, ctx, card, codexHomeDir = null, now = Date.now(), run = runAgent, baseEnv = undefined }) {
+export async function probeOnce({ kind, root, ctx, card, codexHomeDir = null, now = Date.now(), run = runAgent, baseEnv = undefined, control = null }) {
   const paths = doctorPaths(root);
   const args = kind === 'claude' ? ['-p', PROBE_PROMPT, '--model', 'haiku'] : ['exec', '--skip-git-repo-check', '-s', 'read-only', '-C', paths.work, PROBE_PROMPT];
-  const r = await run({ kind, root, toolsDir: ctx.layout === 'installed' ? ctx.toolsDir : null, args, card, capture: true, timeoutMs: 120_000, now, ...(codexHomeDir ? { codexHomeDir } : {}), ...(baseEnv ? { baseEnv } : {}) });
+  const r = await run({ kind, root, toolsDir: ctx.layout === 'installed' ? ctx.toolsDir : null, args, card, capture: true, timeoutMs: 120_000, now, ...(codexHomeDir ? { codexHomeDir } : {}), ...(baseEnv ? { baseEnv } : {}), ...(control ? { control } : {}) });
   if (r.blocked) return { blocked: r.blocked };
-  if (!r.error && !r.timeout && r.code === 0 && String(r.out || '').includes(PROBE_WORD)) return { ok: true };
+  if (!r.error && !r.timeout && !r.stopped && r.code === 0 && String(r.out || '').includes(PROBE_WORD)) return { ok: true };
   // 실패의 원문은 싣지 않는다. 종류는 글자 무늬로 짐작한 것이라 "~로 보임"이라고만 적는다(확정이 아니다).
+  // kind = 같은 짐작을 낱말 하나로(창 안 계정 연결이 화면의 말을 고르는 데 쓴다 — lib/connect.mjs): timeout · spawn · stopped · auth · limit · network · unknown
   const t = `${r.out || ''}\n${r.err || ''}`;
-  const guess = r.timeout ? '시간 안에 답이 없음' : r.error ? '프로그램을 띄우지 못함'
-    : /\b401\b|unauthorized|invalid[_ ](token|api[_ ]?key|grant)|token (has )?expired|authentication[_ ]error/i.test(t) ? '인증 거절로 보임(열쇠가 만료됐거나 거절됨)'
-      : /\b429\b|rate.?limit|usage limit|quota/i.test(t) ? '한도에 걸린 것으로 보임'
-        : /ENOTFOUND|ECONNREFUSED|ETIMEDOUT|fetch failed|certificate|network error/i.test(t) ? '통신 실패로 보임'
-          : `까닭을 알 수 없음(종료 코드 ${Number.isInteger(r.code) ? r.code : '없음'})`;
-  return { ok: false, guess, alive: !!r.alive };
+  const what = r.stopped ? 'stopped' : r.timeout ? 'timeout' : r.error ? 'spawn'
+    : /\b401\b|unauthorized|invalid[_ ](token|api[_ ]?key|grant)|token (has )?expired|authentication[_ ]error/i.test(t) ? 'auth'
+      : /\b429\b|rate.?limit|usage limit|quota/i.test(t) ? 'limit'
+        : /ENOTFOUND|ECONNREFUSED|ETIMEDOUT|fetch failed|certificate|network error/i.test(t) ? 'network'
+          : 'unknown';
+  const guess = ({ stopped: '도중에 그만둠', timeout: '시간 안에 답이 없음', spawn: '프로그램을 띄우지 못함', auth: '인증 거절로 보임(열쇠가 만료됐거나 거절됨)', limit: '한도에 걸린 것으로 보임', network: '통신 실패로 보임' })[what]
+    || `까닭을 알 수 없음(종료 코드 ${Number.isInteger(r.code) ? r.code : '없음'})`;
+  return { ok: false, guess, kind: what, alive: !!r.alive };
 }
 const blockedText = (list) => `띄우기 전 자기 점검에서 멈췄습니다(통신은 하지 않았습니다):\n${list.map((b) => `  · ${PROBLEM_KO[b] || '알 수 없는 문제'}`).join('\n')}\n`;
 const why = (p) => (p.blocked ? `띄우기 전 자기 점검에서 멈춤(${p.blocked.map((b) => PROBLEM_KO[b] || '알 수 없는 문제').join(' · ')})` : p.guess);
@@ -141,8 +144,8 @@ async function runCommand0(cmd, sub, { now = Date.now(), ctx = makeContext({}), 
   if (cmd === 'link') {
     if (sub === 'status' || !sub) return { text: statusText(root, now), code: 0 };
     if (sub === 'summary') {
-      // 창 안 입구가 읽는 요약(JSON 한 줄 · 계정 이름 · 열쇠 없음). 다른 연결 명령과 같은 잠금 안에서 읽고, 잠금이 바쁘면 기다리지 않고 "바쁨"으로 답한다(창 열기를 막지 않게).
-      const r = await withLinkLock(root, () => linkSummary({ root, now }), { now });
+      // 창 안 입구가 읽는 요약(JSON 한 줄 · 열쇠 없음 · 계정 이름은 실음 — 2026-12-03 사용자 결정, 창의 계정 띠). 다른 연결 명령과 같은 잠금 안에서 읽고, 잠금이 바쁘면 기다리지 않고 "바쁨"으로 답한다(창 열기를 막지 않게).
+      const r = await withLinkLock(root, () => linkSummary({ root, now, claudeDir: ctx.claudeDir }), { now });
       return { text: `${JSON.stringify(r?.busy ? { v: 1, busy: true } : r)}\n`, code: 0 };
     }
     if (sub === 'auto' || sub === 'auto-claude' || sub === 'auto-codex') {

@@ -42,6 +42,25 @@ export function readCard(root, kind, { staged = false } = {}) {
  *   staged=false = 곧바로 카드가 됨(처음 연결이거나 같은 열쇠) / staged=true = 후보로 둠(확인에 성공해야 바꿔 낀다)
  */
 const irisKeyFile = (claudeDir) => path.join(claudeDir, 'secrets', 'iris-cli-token.json');
+
+/**
+ * 창 안 계정 띠에 보일 계정 이름(2026-12-03 사용자 결정 "계정 전체가 보이도록" — 가린 이름이 아니라 이메일 전체).
+ * 이메일 모양일 때만 돌려주고 그 밖은 null(엉뚱한 글 · 너무 긴 글 · 제어 문자를 화면으로 내보내지 않는다).
+ * 이 이름이 가는 곳은 `link summary` 한 곳뿐이다 — 장부 · 검진표 · 신고 묶음 · 터미널 글에는 싣지 않는다(터미널은 가린 이름 그대로).
+ */
+export function accountName(v) {
+  if (typeof v !== 'string' || v.length < 3 || v.length > 254) return null;
+  for (const ch of v) { const c = ch.codePointAt(0); if (c <= 32 || c === 127 || '<>"\'`\\'.includes(ch)) return null; }
+  const at = v.indexOf('@');
+  return at > 0 && at === v.lastIndexOf('@') && at < v.length - 1 ? v : null;
+}
+/** 코덱스 전용 폴더의 로그인 파일에 적힌 계정 이름(신분 토큰의 email 칸). 읽기만 한다 — 화면에 이름을 보이는 데만 쓰므로 서명은 보지 않는다. */
+export function codexAccountName(home) {
+  const t = readJsonFile(path.join(home, 'auth.json'))?.tokens?.id_token;
+  const part = typeof t === 'string' && t.length < 16_384 ? t.split('.')[1] : null;
+  if (!part) return null;
+  try { return accountName(JSON.parse(Buffer.from(part, 'base64url').toString('utf8'))?.email); } catch { return null; }
+}
 /** IRIS 1년 열쇠를 읽어 쓸 수 있는 모양인지 본다(읽기만 — 아무것도 만들지 않는다). → { ok:true, src, exp } | { ok:false, why } */
 function readIrisKey(claudeDir, now) {
   const src = readJsonFile(irisKeyFile(claudeDir));
@@ -53,6 +72,12 @@ function readIrisKey(claudeDir, now) {
   return { ok: true, src, exp };
 }
 
+/** IRIS 1년 열쇠를 지금 쓸 수 있는가 — 읽기만(값을 돌려주지 않는다). 창 안 계정 연결이 일꾼을 띄우기 전에 묻는다(lib/connect.mjs). → { ok:true } | { ok:false, why } */
+export function irisKeyUsable(claudeDir, now = Date.now()) {
+  const k = claudeDir ? readIrisKey(claudeDir, now) : { ok: false, why: 'no-iris-key' };
+  return k.ok ? { ok: true } : { ok: false, why: k.why };
+}
+
 export function stageClaudeFromIris({ root, claudeDir, now = Date.now() }) {
   const key = readIrisKey(claudeDir, now);
   if (!key.ok) return key;
@@ -62,7 +87,8 @@ export function stageClaudeFromIris({ root, claudeDir, now = Date.now() }) {
   const same = !!old && old.token === src.token;
   const card = {
     v: 1, kind: 'claude', source: 'iris-longkey', token: src.token, expiresAt: exp,
-    account: src.email ? maskName(src.email) : null, // 화면에 보일 가린 이름만 둔다(이메일 원문은 두지 않는다)
+    account: src.email ? maskName(src.email) : null, // 터미널 글에 쓰는 가린 이름
+    accountName: accountName(src.email),              // 창 안 계정 띠에 보일 이름 전체(2026-12-03 사용자 결정 — 이 PC 의 카드 파일과 `link summary` 에만)
     linkedAt: same ? old.linkedAt ?? new Date(now).toISOString() : new Date(now).toISOString(),
     // 같은 열쇠면 지난 기록(마지막 성공 · 실패 시각, 과금 물음의 답)을 잇는다 — "성공한 적이 있다"는 시각 기록이지 지금의 보증이 아니다
     lastOkAt: same ? old.lastOkAt ?? null : null,
@@ -148,8 +174,16 @@ export function prepareCodexHome({ root, now = Date.now() }) {
  *            그 확인과 파일 놓기 사이의 아주 짧은 틈까지 없애지는 못한다 — 줄일 뿐이다.
  * → { linked, why } / { prepared, why }   why: 'no-root' | 'no-iris-key' | 'has-card' | 'ready' | 'busy' | 'stuck' | 'failed' | (열쇠 모양의 까닭)
  */
-/** 지금 이 설치 폴더에서 치료가 진행 중인가(읽기만 — Doctor 집을 만들지 않는다). */
-export const treatingNow = (root, now = Date.now()) => fileLockLive(path.join(doctorPaths(root).home, 'treat.lock'), { now, abandonMs: TREAT_LOCK_ABANDON_MS });
+/**
+ * 지금 이 설치 폴더에서 치료가 진행 중인가(읽기만 — Doctor 집을 만들지 않는다).
+ * 창 안 치료의 일(lib\treatjob.mjs — treat-job.lock)이 살아 있어도 참이다: 그 일은 원인을 찾거나 계획을 보여 주며 기다리는 동안에는
+ * 아직 치료 잠금(treat.lock)을 쥐지 않으므로, 이 줄이 없으면 그 사이에 계정 연결이 끼어든다.
+ */
+export const TREAT_JOB_ABANDON_MS = 5 * 60_000; // 창 안 치료의 일 잠금: 소식(15초마다 새로 적음)이 5분 넘게 없으면 버려진 것
+export const treatingNow = (root, now = Date.now()) => {
+  const home = doctorPaths(root).home;
+  return fileLockLive(path.join(home, 'treat.lock'), { now, abandonMs: TREAT_LOCK_ABANDON_MS }) || fileLockLive(path.join(home, 'treat-job.lock'), { now, abandonMs: TREAT_JOB_ABANDON_MS });
+};
 
 export async function autoLinkClaude({ root, claudeDir, now = Date.now(), treating = treatingNow }) {
   if (!root || !claudeDir) return { linked: false, why: 'no-root' };
@@ -262,12 +296,22 @@ export function recordProbe({ root, kind, ok, now = Date.now() }) {
  *   staged = 바꾸는 중인 후보가 있음
  */
 /**
- * 창 안 입구(걸음 ⑦)에 보여 줄 요약 — 계정 이름(가린 것도) · 열쇠 · 지문 · 경로를 싣지 않는다. 시각 · 남은 날은 모양을 확인한 값만.
+ * 창 안 입구(걸음 ⑦)에 보여 줄 요약 — 열쇠 · 지문 · 경로를 싣지 않는다. 시각 · 남은 날은 모양을 확인한 값만.
+ * **계정 이름은 싣는다(2026-12-03 사용자 결정 "계정 전체가 보이도록" — 그 전에는 가린 이름조차 싣지 않았다).** 이메일 모양일 때만, 연결이 있는 상태에서만.
+ *   클로드 = 카드에 적어 둔 이름. 이름을 적기 전에 만든 카드는, IRIS 1년 열쇠가 카드의 열쇠와 **같을 때만** 그 열쇠 파일의 이름을 읽어 쓴다(읽기만 — 카드를 고치지 않는다).
+ *   코덱스 = 전용 폴더의 로그인 파일에 적힌 이름(읽을 때마다 — 카드에 적어 두지 않는다).
  * 상태: ready(마지막 연결 확인 성공) · failed(마지막 확인이 실패 — 성공 기록이 있어도 그 뒤에 실패했으면) · card(연결됨 · 확인 전) · expired · none · unreadable
- * → { v: 1, protected, claude: { state, okAt, failAt, daysLeft }, codex: { state, okAt, failAt } }
+ * → { v: 1, protected, claude: { state, okAt, failAt, daysLeft, account }, codex: { state, okAt, failAt, account } }
  */
-export function linkSummary({ root, now = Date.now() }) {
+export function linkSummary({ root, now = Date.now(), claudeDir = null }) {
   const s = linkStatus({ root, now });
+  const linked = (st) => ['ready', 'card', 'failed', 'expired'].includes(st);
+  const claudeName = () => {
+    if (s.claude?.accountName) return s.claude.accountName;
+    if (!claudeDir) return null;
+    const card = readCard(root, 'claude'), key = readJsonFile(irisKeyFile(claudeDir));
+    return card?.token && key?.token === card.token ? accountName(key.email) : null;
+  };
   const iso = (v) => { const t = typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T[\d:.]{8,12}Z$/.test(v) ? Date.parse(v) : NaN; return Number.isFinite(t) && t <= now + DAY ? new Date(t).toISOString() : null; };
   const one = (c) => {
     const okAt = iso(c?.lastOkAt), failAt = iso(c?.lastFailAt);
@@ -277,7 +321,12 @@ export function linkSummary({ root, now = Date.now() }) {
     return { state, okAt, failAt };
   };
   const d = s.claude?.daysLeft;
-  return { v: 1, protected: s.protected === true, claude: { ...one(s.claude), daysLeft: Number.isInteger(d) && d > -4000 && d < 4000 ? d : null }, codex: one(s.codex) };
+  const cl = one(s.claude), cx = one(s.codex);
+  return {
+    v: 1, protected: s.protected === true,
+    claude: { ...cl, daysLeft: Number.isInteger(d) && d > -4000 && d < 4000 ? d : null, account: linked(cl.state) ? claudeName() : null },
+    codex: { ...cx, account: linked(cx.state) ? s.codex?.accountName ?? null : null },
+  };
 }
 
 export function linkStatus({ root, now = Date.now() }) {
@@ -289,14 +338,14 @@ export function linkStatus({ root, now = Date.now() }) {
   else if (!cl || !cl.token) out.claude = { state: 'none' };
   else {
     const exp = num(cl.expiresAt);
-    out.claude = { state: exp && exp <= now ? 'expired' : cl.lastOkAt ? 'ready' : 'card', daysLeft: exp ? Math.floor((exp - now) / DAY) : null, account: cl.account ?? null, linkedAt: cl.linkedAt ?? null, lastOkAt: cl.lastOkAt ?? null, lastFailAt: cl.lastFailAt ?? null, extraUsage: cl.extraUsage ?? 'unknown' };
+    out.claude = { state: exp && exp <= now ? 'expired' : cl.lastOkAt ? 'ready' : 'card', daysLeft: exp ? Math.floor((exp - now) / DAY) : null, account: cl.account ?? null, accountName: accountName(cl.accountName), linkedAt: cl.linkedAt ?? null, lastOkAt: cl.lastOkAt ?? null, lastFailAt: cl.lastFailAt ?? null, extraUsage: cl.extraUsage ?? 'unknown' };
   }
   out.claude.staged = fs.existsSync(p.claudeNext);
   const cx = readCard(root, 'codex');
   const authFile = path.join(p.codexHome, 'auth.json');
   if ((!cx && fs.existsSync(p.codexCard)) || (fs.existsSync(authFile) && !readJsonFile(authFile))) out.codex = { state: 'unreadable', prepared: !!cx };
   else if (!cx || !codexLoggedIn(p.codexHome)) out.codex = { state: 'none', prepared: !!cx };
-  else out.codex = { state: cx.lastOkAt ? 'ready' : 'card', linkedAt: cx.linkedAt ?? null, lastOkAt: cx.lastOkAt ?? null, lastFailAt: cx.lastFailAt ?? null, credit: cx.credit ?? 'unknown' };
+  else out.codex = { state: cx.lastOkAt ? 'ready' : 'card', accountName: codexAccountName(p.codexHome), linkedAt: cx.linkedAt ?? null, lastOkAt: cx.lastOkAt ?? null, lastFailAt: cx.lastFailAt ?? null, credit: cx.credit ?? 'unknown' };
   out.codex.staged = listCodexNext(root).length > 0;
   return out;
 }
