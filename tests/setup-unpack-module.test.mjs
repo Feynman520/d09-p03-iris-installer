@@ -1,4 +1,4 @@
-// 2.0.34 — 모듈 부품(messenger)은 slot 처럼 옆으로 옮기지 않는다(2026-09-21 사용자 실측: 업데이트 뒤 메신저 모듈 2개·제거 불가·헤더 느낌표).
+// 2.0.34 — 모듈 부품(messenger)은 slot 처럼 옆으로 옮기지 않는다(2026-09-21 사용자 실측: 업데이트 뒤 IRIS Cowork 모듈 2개·제거 불가·헤더 느낌표).
 //   ≤2.0.33: 풀기 단계가 `face\modules\messenger` 를 `.prev` 로 옮긴 뒤 installZip 이 새로 놓음 → Face 가 `.prev` 를 두 번째 모듈(맞지 않음)로
 //   읽고, 이름 규칙 밖이라 제거 창구가 거부, 새 사본은 state(로그인) 없이 시작.
 import { test } from 'node:test';

@@ -211,7 +211,7 @@ test('카드를 누르지 않으면 · 「나중에」를 누르면: 영수증 �
   const s = await start();
   try {
     await toLoginPhase(s); await loginAll(s);
-    fs.writeFileSync(handoffFile(s.soulRoot), `${JSON.stringify({ schema: 1, state: 'login-pending', subscriptions: ['claude'], messenger: { installed: false, prompted: false } }, null, 2)}\n`);
+    fs.writeFileSync(handoffFile(s.soulRoot), `${JSON.stringify({ schema: 1, state: 'login-pending', subscriptions: ['claude'], cowork: { installed: false, prompted: false } }, null, 2)}\n`);
     const before = soulSnapshot(s.soulRoot);
     const receiptBefore = fs.readFileSync(receiptFile(s.soulRoot));
     const logBefore = allLogs(s);
@@ -246,7 +246,7 @@ test('받기: 승인 대기(주소) → 성공. 영수증에 세 칸만 더해�
   try {
     await toLoginPhase(s); await loginAll(s);
     assert.equal((await postJson(s.url, '/api/online/relay')).ok, true);   // 설치 완료 화면까지 간 뒤에 누른다
-    fs.writeFileSync(handoffFile(s.soulRoot), `${JSON.stringify({ schema: 1, state: 'ready', writtenAt: 'W', subscriptions: ['claude'], login: { claude: 'done', chatgpt: 'not-needed' }, messenger: { installed: false, prompted: true } }, null, 2)}\n`);
+    fs.writeFileSync(handoffFile(s.soulRoot), `${JSON.stringify({ schema: 1, state: 'ready', writtenAt: 'W', subscriptions: ['claude'], login: { claude: 'done', chatgpt: 'not-needed' }, cowork: { installed: false, prompted: true } }, null, 2)}\n`);
     const receiptBefore = readReceipt(s.soulRoot);
     const loginBefore = JSON.stringify(receiptBefore.online.logins.claude);
 
@@ -279,10 +279,10 @@ test('받기: 승인 대기(주소) → 성공. 영수증에 세 칸만 더해�
     assert.deepEqual({ ...receipt, online: { ...receipt.online, logins: { ...receipt.online.logins, claude: rest } } }, receiptBefore, '영수증의 나머지는 전부 그대로');
     assert.equal((await getJson(s.url, '/api/state')).step, 'done');
 
-    // 인수 문서: 1년 열쇠 한 칸만 갈아 끼운다 — 다른 칸(상태 · 쓴 시각 · 메신저 안내)은 그대로.
+    // 인수 문서: 1년 열쇠 한 칸만 갈아 끼운다 — 다른 칸(상태 · 쓴 시각 · IRIS Cowork 안내)은 그대로.
     const handoff = JSON.parse(fs.readFileSync(handoffFile(s.soulRoot), 'utf8'));
     assert.deepEqual(handoff.claudeLongKey, { state: 'received', expiresAt: new Date(expiresAt).toISOString(), howTo: null });
-    assert.deepEqual({ state: handoff.state, writtenAt: handoff.writtenAt, messenger: handoff.messenger, login: handoff.login }, { state: 'ready', writtenAt: 'W', messenger: { installed: false, prompted: true }, login: { claude: 'done', chatgpt: 'not-needed' } });
+    assert.deepEqual({ state: handoff.state, writtenAt: handoff.writtenAt, cowork: handoff.cowork, login: handoff.login }, { state: 'ready', writtenAt: 'W', cowork: { installed: false, prompted: true }, login: { claude: 'done', chatgpt: 'not-needed' } });
 
     // 기록 · 상태 파일 · 영수증에 계정 이름도 승인 주소도 없다.
     const logs = allLogs(s);

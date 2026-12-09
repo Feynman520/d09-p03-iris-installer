@@ -127,7 +127,7 @@ export async function readLatest({ fetchImpl = fetch } = {}) {
   return j;
 }
 export function latestEntryFor({ part, version, asset, size, publishedAt = new Date().toISOString() }) {
-  const tagPrefix = { package: 'iris-installer--v', face: 'iris-face--v', messenger: 'iris-messenger--v' }[part] ?? `${part}--v`;
+  const tagPrefix = { package: 'iris-installer--v', face: 'iris-face--v', cowork: 'iris-cowork--v', messenger: 'iris-messenger--v' }[part] ?? `${part}--v`;
   return {
     version, tag: `${tagPrefix}${version}`, asset, size,
     url: `${PUBLIC_BASE}/${asset}`, sha256Url: `${PUBLIC_BASE}/${asset}.sha256`, sigUrl: `${PUBLIC_BASE}/${asset}.sha256.sig`,

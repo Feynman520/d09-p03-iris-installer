@@ -68,7 +68,7 @@ const LAYOUT = {
   // and installed modules away -- the structural-package update path made that
   // reachable without anyone re-running the wizard (2026-09-14 review).
   face: { kind: 'archive', strip: 0, dest: (t) => path.join(t, 'face'), carryOver: ['state', 'modules'] },
-  // IRIS Messenger is a Face extension module. It was installed by default
+  // IRIS Cowork (legacy part id `messenger`, renamed 2026-12-09) is a Face extension module. It was installed by default
   // from 1.4.0 (user decision 2026-09-14) until 2.0.63; since 2.0.64 (user
   // decision 2026-11-13: optional = not in the package) lock.json no longer
   // lists it, so this entry is dormant -- parts are only placed when the lock

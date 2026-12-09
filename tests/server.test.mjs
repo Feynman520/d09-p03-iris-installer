@@ -1147,7 +1147,7 @@ test('중계기가 끝나면 handoff.json 이 ready 로 바뀐다 (Face 가 쓴 
       reportPath: '_agent/setup/설치보고-2026-09-15.md',
       diagnosticsPath: '_agent/setup/diagnostics.json',
       firstMessage: '세팅이 끝났다. …',
-      messenger: { installed: true, prompted: true },
+      cowork: { installed: true, prompted: true },
       resume: { installerPath: '_agent/setup/installer/IRIS-설치.cmd', args: ['--resume'] },
       setupCompletedAt: null,
     }, null, 2), 'utf8');
@@ -1167,7 +1167,7 @@ test('중계기가 끝나면 handoff.json 이 ready 로 바뀐다 (Face 가 쓴 
     assert.deepEqual(handoff.relay, { state: 'done', accounts: 1 });
     assert.equal(handoff.setup.allDone, true);
     assert.ok(handoff.setupCompletedAt, 'ready 가 된 시각이 찍힌다');
-    assert.equal(handoff.messenger.prompted, true, 'Face 가 쓴 칸은 서버가 건드리지 않는다');
+    assert.equal(handoff.cowork.prompted, true, 'Face 가 쓴 칸은 서버가 건드리지 않는다');
     assert.equal(handoff.reportPath, '_agent/setup/설치보고-2026-09-15.md', '나머지 칸은 그대로');
   } finally {
     await s.close();

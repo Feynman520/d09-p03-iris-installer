@@ -83,7 +83,7 @@ const REQUIRED_KEYS = [
   'schema', 'packageVersion', 'writtenAt', 'state', 'subscriptions', 'leadAgent',
   'login', 'relay', 'setup', 'folders', 'nameEnMissing', 'deferred',
   'pendingCapabilities', 'checks', 'reportPath', 'diagnosticsPath',
-  'firstMessage', 'messenger', 'resume', 'setupCompletedAt',
+  'firstMessage', 'cowork', 'resume', 'setupCompletedAt',
 ];
 
 test('계약이 요구하는 칸이 전부 있고, 경로는 모두 루트 상대경로다', () => {
@@ -111,15 +111,15 @@ test('계약이 요구하는 칸이 전부 있고, 경로는 모두 루트 상�
   assert.equal(text.includes(os.userInfo().username), false, '사용자 이름이 들어가면 안 된다');
 });
 
-test('messenger 는 중첩 키가 정본이고 prompted 는 false 로 시작한다', () => {
-  const root = newRoot('messenger');
-  fs.mkdirSync(path.join(root, '_agent', 'shared', 'tools', 'face', 'modules', 'messenger'), { recursive: true });
+test('cowork 는 중첩 키가 정본이고 prompted 는 false 로 시작한다', () => {
+  const root = newRoot('cowork');
+  fs.mkdirSync(path.join(root, '_agent', 'shared', 'tools', 'face', 'modules', 'cowork'), { recursive: true });
   const { handoff } = writeHandoff(ctxFor(root), { assumeDone: ['checks'] });
-  assert.deepEqual(handoff.messenger, { installed: true, prompted: false });
-  assert.equal('messengerPrompted' in handoff, false, '평면 키는 쓰지 않는다');
+  assert.deepEqual(handoff.cowork, { installed: true, prompted: false });
+  assert.equal('coworkPrompted' in handoff, false, '평면 키는 쓰지 않는다');
 
-  const none = buildHandoff(ctxFor(newRoot('messenger-none')), { assumeDone: ['checks'] });
-  assert.deepEqual(none.messenger, { installed: false, prompted: false });
+  const none = buildHandoff(ctxFor(newRoot('cowork-none')), { assumeDone: ['checks'] });
+  assert.deepEqual(none.cowork, { installed: false, prompted: false });
 });
 
 test('resume.installerPath 는 계약이 정한 글자 그대로다', () => {
@@ -188,9 +188,9 @@ test('refreshHandoffAfterOnline: 로그인·중계기를 반영해 ready 로 바
   const ctx = ctxFor(root, { choice: { subscriptions: ['claude'], leadAgent: 'claude' } });
   writeHandoff(ctx, { assumeDone: ['checks'] });
 
-  // Face 가 메신저 안내를 한 번 보여 주고 prompted 를 true 로 고쳤다.
+  // Face 가 IRIS Cowork 안내를 한 번 보여 주고 prompted 를 true 로 고쳤다.
   const mid = readHandoff(root, { fs });
-  mid.messenger.prompted = true;
+  mid.cowork.prompted = true;
   write(path.join(root, '_agent', 'setup', 'handoff.json'), mid);
 
   const after2 = refreshHandoffAfterOnline({
@@ -202,7 +202,7 @@ test('refreshHandoffAfterOnline: 로그인·중계기를 반영해 ready 로 바
   assert.equal(after2.handoff.state, 'ready');
   assert.deepEqual(after2.handoff.login, { claude: 'done', chatgpt: 'not-needed' });
   assert.deepEqual(after2.handoff.relay, { state: 'done', accounts: 1 });
-  assert.equal(after2.handoff.messenger.prompted, true, 'Face 가 고친 칸은 그대로');
+  assert.equal(after2.handoff.cowork.prompted, true, 'Face 가 고친 칸은 그대로');
   assert.ok(after2.handoff.setupCompletedAt);
 });
 

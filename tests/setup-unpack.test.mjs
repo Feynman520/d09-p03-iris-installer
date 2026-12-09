@@ -620,11 +620,11 @@ test('unpack (Task 24b #3): 지문·판·꼬리가 전부 이전과 같으면(�
 // 배치표 자체 검사 — 잠금표와 어긋나지 않는지
 // ---------------------------------------------------------------------------
 
-// 2.0.64(2026-11-13 사용자 결정): 선택 모듈(메신저)은 설치 패키지에 넣지 않는다 — 설정에서 「설치」를 눌러야 깔린다.
+// 2.0.64(2026-11-13 사용자 결정): 선택 모듈(IRIS Cowork)은 설치 패키지에 넣지 않는다 — 설정에서 「설치」를 눌러야 깔린다.
 test('unpack (2.0.64): 진짜 lock.json 은 선택 모듈을 싣지 않는다(모듈 부품 0 · face\\modules 로 가는 부품 0)', () => {
   const lock = JSON.parse(fs.readFileSync(path.join(REPO, 'lock.json'), 'utf8'));
   const ids = Object.keys(lock.parts);
-  assert.equal(ids.includes('messenger'), false, '메신저는 잠금표에 없다');
+  assert.equal(ids.includes('messenger'), false, 'IRIS Cowork는 잠금표에 없다');
   assert.deepEqual(ids.filter((p) => unpack.V2_LAYOUT[p]?.kind === 'module'), [], '모듈 부품을 다시 동봉하려면 판정 대장(D09 구조 재정리 1단계)부터 고친다');
   assert.deepEqual(ids.filter((p) => /(^|\/)face\/modules(\/|$)/.test(String(lock.parts[p].dest ?? ''))), [], 'face\\modules 아래로 가는 부품이 없다');
   assert.equal(unpack.partsToUnpack({ lock }).includes('messenger'), false, '풀 목록에도 없다');
@@ -638,7 +638,7 @@ test('unpack (2.0.64): 잠금표에 없는 선택 모듈이 이미 깔려 있어
   ctx.verifiers = passAll(v1.lock);
   await unpack.run(ctx);
 
-  // 옛 판이 깔아 둔 메신저 + 그 사람의 로그인·열쇠.
+  // 옛 판이 깔아 둔 IRIS Cowork + 그 사람의 로그인·열쇠.
   const mod = path.join(ctx.root, '_agent', 'shared', 'tools', 'face', 'modules', 'messenger');
   put(path.join(mod, 'module.json'), JSON.stringify({ name: 'messenger', version: '0.4.3' }));
   put(path.join(mod, '.official'), '');

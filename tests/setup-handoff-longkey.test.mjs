@@ -78,7 +78,7 @@ test('카드 결과가 났을 때(refreshHandoffLongKey): 그 한 칸만 갈아 
   writeHandoff(ctxFor(root, receiptWith()), { assumeDone: ['checks'] });
   // Face 가 이미 고쳐 둔 칸 + 설치기가 모르는 칸이 있다.
   const mid = readHandoff(root, { fs });
-  mid.messenger.prompted = true;
+  mid.cowork.prompted = true;
   mid.somethingFaceAdded = { keep: 'me' };
   fs.writeFileSync(handoffPath(root), `${JSON.stringify(mid, null, 2)}\n`);
 
@@ -88,7 +88,7 @@ test('카드 결과가 났을 때(refreshHandoffLongKey): 그 한 칸만 갈아 
   assert.deepEqual(after2.claudeLongKey, { state: 'received', expiresAt: '2027-11-27T03:04:05.000Z', howTo: null });
   const { claudeLongKey: a, ...restAfter } = after2;
   const { claudeLongKey: b, ...restBefore } = mid;
-  assert.deepEqual(restAfter, restBefore, '쓴 시각 · 상태 · 메신저 안내 · 모르는 칸까지 그대로');
+  assert.deepEqual(restAfter, restBefore, '쓴 시각 · 상태 · IRIS Cowork 안내 · 모르는 칸까지 그대로');
   assert.deepEqual(Object.keys(after2), Object.keys(mid), '칸의 순서도 그대로');
 });
 
@@ -111,11 +111,11 @@ test('refreshHandoffLongKey: 내용이 같으면 쓰지 않는다 · 인수 문�
 
 test('옛 판이 쓴 인수 문서(그 칸이 없음)에도 한 칸을 더할 수 있다', () => {
   const root = newRoot('old');
-  fs.writeFileSync(handoffPath(root), `${JSON.stringify({ schema: 1, state: 'ready', subscriptions: ['claude'], messenger: { installed: true, prompted: true } }, null, 2)}\n`);
+  fs.writeFileSync(handoffPath(root), `${JSON.stringify({ schema: 1, state: 'ready', subscriptions: ['claude'], cowork: { installed: true, prompted: true } }, null, 2)}\n`);
   const r = refreshHandoffLongKey({ root, fs, receipt: receiptWith(GOT) });
   assert.equal(r.written, true);
   assert.deepEqual(readHandoff(root, { fs }), {
-    schema: 1, state: 'ready', subscriptions: ['claude'], messenger: { installed: true, prompted: true },
+    schema: 1, state: 'ready', subscriptions: ['claude'], cowork: { installed: true, prompted: true },
     claudeLongKey: { state: 'received', expiresAt: '2027-11-27T03:04:05.000Z', howTo: null },
   });
 });

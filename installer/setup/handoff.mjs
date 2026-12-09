@@ -172,10 +172,10 @@ export function rootHasRoles(root, fs = nodeFs) {
   try { return fs.readdirSync(root).some((n) => /^R\d{2}-/.test(n)); } catch { return false; }
 }
 
-function messengerBlock(ctx, receipt, { fs }) {
-  const prior = receipt?.handoff?.messenger;
+function coworkBlock(ctx, receipt, { fs }) {
+  const prior = receipt?.handoff?.cowork;
   if (prior && typeof prior.installed === 'boolean') return { ...prior };
-  const dir = path.join(ctx.root, '_agent', 'shared', 'tools', 'face', 'modules', 'messenger');
+  const dir = path.join(ctx.root, '_agent', 'shared', 'tools', 'face', 'modules', 'cowork');
   let installed = false;
   try { installed = fs.existsSync(dir); } catch { installed = false; }
   return { installed, prompted: false };
@@ -267,7 +267,7 @@ export function buildHandoff(ctx, {
     reportPath: relOf(root, reportPath),
     diagnosticsPath: relOf(root, diagnosticsPath),
     firstMessage: firstMessageText({ nameEnMissing, interview }),
-    messenger: messengerBlock(ctx, receipt, { fs }),
+    cowork: coworkBlock(ctx, receipt, { fs }),
     resume: { installerPath: RESUME_INSTALLER_PATH, args: [...RESUME_ARGS] },
     setupCompletedAt: setup.allDone ? now.toISOString() : null,
   };
@@ -295,7 +295,7 @@ export function readHandoff(root, { fs = nodeFs } = {}) {
  *
  * 설치기가 ⑨ 검사에서 이 파일을 쓸 때는 아직 로그인 전이라 `login-pending`
  * 이다. 온라인 묶음이 끝나면 같은 파일의 로그인·중계기·상태만 갱신한다.
- * Face 가 이미 고쳐 둔 `messenger.prompted` 는 건드리지 않는다(계약: 그 칸만
+ * Face 가 이미 고쳐 둔 `cowork.prompted` 는 건드리지 않는다(계약: 그 칸만
  * Face 의 것이다).
  */
 export function refreshHandoffAfterOnline(ctx, { fs = ctx?.fs ?? nodeFs, now = new Date() } = {}) {
@@ -327,7 +327,7 @@ export function refreshHandoffAfterOnline(ctx, { fs = ctx?.fs ?? nodeFs, now = n
 
 /**
  * refreshHandoffLongKey(ctx) — 「1년 열쇠 받기」 카드의 결과가 났을 때 서버가 부른다(2.0.66).
- * 이미 있는 인수 문서의 `claudeLongKey` **한 칸만** 갈아 끼운다 — state · login · relay · writtenAt · messenger 를
+ * 이미 있는 인수 문서의 `claudeLongKey` **한 칸만** 갈아 끼운다 — state · login · relay · writtenAt · cowork 를
  * 비롯한 다른 칸은 읽은 그대로 다시 쓴다. 인수 문서가 없으면 만들지 않는다. 내용이 같으면 쓰지 않는다.
  */
 export function refreshHandoffLongKey(ctx, { fs = ctx?.fs ?? nodeFs } = {}) {

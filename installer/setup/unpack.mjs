@@ -148,9 +148,10 @@ export const V2_LAYOUT = {
   // 설치한 모듈). v1 install.mjs 와 같은 목록이며 바꾸면 업데이터도 같이 고쳐야
   // 한다.
   face: { kind: 'archive', strip: 0, mode: 'slot', carryOver: ['state', 'modules'] },
-  // 2.0.64(2026-11-13 사용자 결정 "선택 = 설치 패키지에 넣지 않는다"): 메신저는 잠금표에서 빠졌다 — 이 줄은 잠들어 있다(잠금표에 있는
-  // 부품만 놓는다, partsToUnpack). 이미 깔린 메신저는 건드리지 않는다: `face\modules` 는 위 carryOver 가 새 창 사본으로 옮긴다
+  // 2.0.64(2026-11-13 사용자 결정 "선택 = 설치 패키지에 넣지 않는다"): IRIS Cowork는 잠금표에서 빠졌다 — 이 줄은 잠들어 있다(잠금표에 있는
+  // 부품만 놓는다, partsToUnpack). 이미 깔린 IRIS Cowork는 건드리지 않는다: `face\modules` 는 위 carryOver 가 새 창 사본으로 옮긴다
   // (업그레이드 게이트 ③ⓛ). 모듈을 다시 동봉하려면 잠금표에 항목 하나를 더하면 된다.
+  // 부품 이름 `messenger` 는 2.0.63 이하의 잠금표 · 영수증에 적힌 이름이라 그대로 둔다(제품 이름은 2026-12-09 부터 IRIS Cowork, 새 모듈 폴더 = `cowork`).
   messenger: { kind: 'module', moduleName: 'messenger' },
   updater: { kind: 'archive', strip: 0, mode: 'slot' },
   // MCP 중계기(설계-MCP중계기.md 9절): 동봉 python 으로 도는 표준 라이브러리 파이썬 묶음.
@@ -739,7 +740,7 @@ export async function run(ctx) {
         );
       }
     };
-    // 2.0.34(2026-09-21 사용자 실측 "메신저 모듈이 2개·삭제 불가·헤더 느낌표"): 'module' 부품은 옆으로 옮기지 않는다.
+    // 2.0.34(2026-09-21 사용자 실측 "IRIS Cowork 모듈이 2개·삭제 불가·헤더 느낌표"): 'module' 부품은 옆으로 옮기지 않는다.
     // Face 의 installZip 이 스스로 교체하며 옛 사본의 state(로그인·열쇠)를 새 사본으로 옮긴다. 여기서 옮겨 두면
     // `face\modules\messenger.prev` 가 modules\ 안에 남아 Face 가 두 번째 모듈(맞지 않음, 이름 규칙 밖이라 제거도 안 됨)로
     // 보이고, 새 사본은 state 없이 시작해 로그인이 날아갔다(2.0.x 업데이트마다 .prev-N 이 하나씩 늘었다).
