@@ -41,7 +41,7 @@ export const STAGE_LABELS = Object.freeze({
   structure: '작업 폴더',
   venv: '파이썬 환경',
   adapters: '에이전트 연결부',
-  relay: '중계기 준비',
+  relay: '계정 연결 준비',
   ontology: '온톨로지',
   checks: '마무리 검사',
 });

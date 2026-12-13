@@ -1109,7 +1109,7 @@ $('btn-summary').onclick = async () => {
 // ---------------------------------------------------------------------------
 const SETUP_STAGES = [
   ['unpack', '풀기'], ['env', '환경변수'], ['skeleton', '영혼 뼈대'], ['structure', '작업 폴더'],
-  ['venv', '파이썬 환경'], ['adapters', '에이전트 연결'], ['relay', '중계기 준비'], ['ontology', '목록 카드'], ['checks', '검사'],
+  ['venv', '파이썬 환경'], ['adapters', '에이전트 연결'], ['relay', '계정 연결 준비'], ['ontology', '목록 카드'], ['checks', '검사'],
 ];
 const STAGE_WHAT = {
   unpack: '동봉된 프로그램을 제자리로 옮깁니다', env: '어디서든 부를 수 있게 길을 등록합니다',
@@ -1389,7 +1389,7 @@ function renderOnlineRows(on) {
   for (const c of recheck) {
     rows.push([c.status === 'pass' ? 'done' : c.status === 'fail' ? 'failed' : 'pending', (c.num ? '검사 ' + c.num + ' ' : '') + (c.label || c.id), c.detail || '']);
   }
-  if (o.recheck && o.recheck.error) rows.push(['failed', '중계기 경유 다시 재기', o.recheck.error]);
+  if (o.recheck && o.recheck.error) rows.push(['failed', '계정 연결 다시 확인', o.recheck.error]);
   // 진행 중인 줄에는 경과 시간과 회전 표시(2026-09-17 사용자 요청: 멈춘 건지 진행 중인지 보이게).
   const now = Number(o.now) || Date.now();
   const since = Number(o.stageAt) || 0;
@@ -1772,8 +1772,10 @@ async function loadReport() {
       : '<p>남은 일이 없습니다. 모든 기능을 바로 쓸 수 있습니다.</p>') +
     (missing.length ? '<p class="sub">영어 이름을 비워 둔 폴더 ' + missing.length + '칸은 비서가 첫 대화에서 채우자고 제안할 것입니다.</p>' : '') +
     '<h3>5. 이제 하실 일</h3>' +
+    (handoff.gateMode==='official' ? '<p>IRIS Gate에서 서비스별로 계정을 선택하세요. 같은 서비스의 모든 대화에 그 계정을 사용합니다. 한도가 차면 사용자가 다시 선택할 때까지 요청을 멈춥니다.</p>' : '') +
+    (handoff.gateMode==='official' && handoff.reviewRelayRule ? '<p class="bad">기존 AGENTS.md 파일은 그대로 두었습니다. 이 파일에 예전 중계기 사용을 의무화한 지침이 있는지 확인해 주세요. 새 IRIS Gate는 각 서비스의 공식 프로그램으로 로그인합니다.</p>' : '') +
     '<p>아래 <b>「IRIS 열기」</b>를 누르세요. 창이 열리면 비서가 먼저 인사하고 무엇부터 할지 물어봅니다. 그다음부터는 바탕화면의 「IRIS」 아이콘을 두 번 누르면 됩니다. 이 브라우저 탭은 닫으셔도 됩니다.</p>' +
-    (doctorHint(doctorMenu, doctorLnk) ? '<p class="sub">' + doctorHint(doctorMenu, doctorLnk) + '</p>' : '') +
+    (handoff.gateMode==='official' ? (doctorMenu || doctorLnk ? '<p class="sub">IRIS가 열리지 않으면 IRIS Doctor를 실행해 설치 상태를 확인하세요.</p>' : '') : (doctorHint(doctorMenu, doctorLnk) ? '<p class="sub">' + doctorHint(doctorMenu, doctorLnk) + '</p>' : '')) +
     (rep.markdown ? '<details><summary>설치 기록 전문 보기' + (rep.markdownPath ? ' (' + esc(rep.markdownPath) + ')' : '') + '</summary><pre>' + esc(rep.markdown) + '</pre></details>' : '');
 
   // 2.0.66: 1년 열쇠 — 완료 보고의 한 줄과 그 아래 카드(#longkey-done). 받지 않아도 이 화면은 "설치를 마쳤습니다" 그대로다.

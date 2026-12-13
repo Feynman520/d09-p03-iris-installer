@@ -220,11 +220,11 @@ def resolve_api_model(fast=False, key=None):
 
 # ---------- ③ 코덱스 경로 ----------
 def build_codex_prompt(prompt, size, quality, refs, transparent):
-    w, h = size.split("x")
+    dimensions = "Choose a suitable size." if size == "auto" else f"Requested output size: {size} pixels (width x height)."
     lines = [
         "You are an image-generation relay. Do exactly the following and nothing else.",
         "1. Call the built-in image_gen tool ONCE to produce exactly ONE image.",
-        f"   - Requested output size: {w}x{h} pixels (width x height). Requested quality: {quality}.",
+        f"   - {dimensions} Requested quality: {quality}.",
     ]
     if transparent:
         lines.append("   - The background must be transparent (real alpha channel PNG).")

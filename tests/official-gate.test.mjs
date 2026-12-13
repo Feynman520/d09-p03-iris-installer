@@ -10,7 +10,7 @@ import {startLogin,loginStatus,startRelay} from '../installer/lib/online.mjs';
 import {runEnv,partsToUnpack} from '../installer/setup/unpack.mjs';
 import {runSetup} from '../installer/setup/engine.mjs';
 import {checkRelayRoute,checkRelayCodex} from '../installer/setup/checks.mjs';
-import {claudeLongKeyBlock} from '../installer/setup/handoff.mjs';
+import {claudeLongKeyBlock,buildHandoff} from '../installer/setup/handoff.mjs';
 import {shimsDir,agentShim,writeShims,relayAutostartVbs} from '../installer/lib/shims.mjs';
 const lock=JSON.parse(fs.readFileSync(new URL('../lock.json',import.meta.url),'utf8'));
 function fixture(t) {
@@ -24,6 +24,26 @@ function put(file,text='fixture'){
   fs.mkdirSync(path.dirname(file),{recursive:true});
   fs.writeFileSync(file,text);
 }
+test('공식 연결의 새 지침과 기존 개인 지침을 구분하고 이전 지침은 읽기만 한다',t=>{
+  const ctx=fixture(t);
+  ctx.receipt.env={gateMode:'official'};
+  const file=path.join(ctx.root,'AGENTS.md');
+  const fresh=fs.readFileSync(new URL('../payload-src/policy/root-AGENTS.md',import.meta.url),'utf8');
+  const ui=fs.readFileSync(new URL('../installer/ui/index.html',import.meta.url),'utf8');
+  assert.match(fresh,/IRIS Gate에서 사용자가 선택한 계정만 사용/);
+  assert.doesNotMatch(fresh,/중계기 항상 경유|안 되면 API로 넘어가/);
+  assert.match(ui,/handoff\.reviewRelayRule/);
+  assert.doesNotMatch(ui,/중계기 준비/);
+  put(file,fresh);
+  assert.ok(!buildHandoff(ctx).reviewRelayRule);
+  const previous='# 중계기 항상 경유\n이용자의 편집 내용은 외부에 노출하지 않는다.';
+  put(file,previous);
+  const handoff=buildHandoff(ctx);
+  assert.equal(handoff.reviewRelayRule,true);
+  assert.equal(handoff.gateMode,'official');
+  assert.ok(!JSON.stringify(handoff).includes('이용자의 편집 내용'));
+  assert.equal(fs.readFileSync(file,'utf8'),previous);
+});
 test('새 설치와 반복 설치에는 중계기, 자동 시작 등록, 1년짜리 로그인 안내가 없다',async t=>{
   const ctx=fixture(t);
   const {root}=ctx;

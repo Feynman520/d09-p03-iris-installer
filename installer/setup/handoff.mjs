@@ -24,6 +24,21 @@ export const HANDOFF_SCHEMA = 1;
 export const RESUME_INSTALLER_PATH = '_agent/setup/installer/IRIS-설치.cmd';
 export const RESUME_ARGS = Object.freeze(['--resume']);
 
+// 기존 지침은 사용자가 작성한 자료일 수 있다. 원문은 화면이나 기록에 보내지 않는다.
+function gateNotice(root, receipt, fs) {
+  if (receipt?.env?.gateMode !== 'official') return {};
+  const notice = {gateMode:'official'};
+  try {
+    const file = assertInside(root, path.join(root, 'AGENTS.md'), {fs});
+    if (!fs.existsSync(file)) return notice;
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 1024 * 1024) return {...notice, reviewRelayRule:true};
+    const text = fs.readFileSync(file, 'utf8');
+    if (/중계기 항상 경유|프록시 우회 절대 금지|중계기.{0,32}유일한 경로/.test(text)) notice.reviewRelayRule=true;
+  } catch { notice.reviewRelayRule=true; }
+  return notice;
+}
+
 export function setupDir(root) { return path.join(root, '_agent', 'setup'); }
 export function handoffPath(root) { return path.join(setupDir(root), 'handoff.json'); }
 export function installerCopyDir(root) { return path.join(setupDir(root), 'installer'); }
@@ -246,7 +261,7 @@ export function buildHandoff(ctx, {
     subscriptions,
     leadAgent,
     login,
-    ...(receipt?.env?.gateMode==='official'?{gateMode:'official'}:{}),
+    ...gateNotice(root, receipt, fs),
     relay: relayBlock(receipt),
     // 2.0.66: IRIS 창 세션용 클로드 1년 열쇠를 설치 때 받았는가(received · not-received · not-needed) — 안내용 한 줄, 판정에는 안 쓴다.
     claudeLongKey: claudeLongKeyBlock(receipt, subscriptions),
@@ -316,7 +331,7 @@ export function refreshHandoffAfterOnline(ctx, { fs = ctx?.fs ?? nodeFs, now = n
     ...prior,
     writtenAt: now.toISOString(),
     login,
-    ...(receipt?.env?.gateMode==='official'?{gateMode:'official'}:{}),
+    ...gateNotice(root, receipt, fs),
     relay: relayBlock(receipt),
     claudeLongKey: claudeLongKeyBlock(receipt, subscriptions),
     setup: { allDone: setup.allDone, failed: setup.failed },

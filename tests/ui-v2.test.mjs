@@ -70,7 +70,7 @@ test('ui/index.html: 설치 9단계와 오류 코드가 한국어 설명과 함�
   const src = html();
   for (const [id, label] of [
     ['unpack', '풀기'], ['env', '환경변수'], ['skeleton', '영혼 뼈대'], ['structure', '작업 폴더'],
-    ['venv', '파이썬 환경'], ['adapters', '에이전트 연결'], ['relay', '중계기 준비'],
+    ['venv', '파이썬 환경'], ['adapters', '에이전트 연결'], ['relay', '계정 연결 준비'],
     ['ontology', '목록 카드'], ['checks', '검사'],
   ]) {
     assert.ok(src.includes("['" + id + "', '" + label + "']"), `단계 ${id}(${label}) 없음`);

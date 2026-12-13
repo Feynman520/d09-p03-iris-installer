@@ -39,7 +39,7 @@ export const STAGE_LABELS = Object.freeze({
   structure: '작업 폴더',
   venv: '파이썬 환경',
   adapters: '에이전트 연결부',
-  relay: '중계기 준비',
+  relay: '계정 연결 준비',
   ontology: '온톨로지',
   checks: '마무리 검사',
 });
@@ -192,7 +192,7 @@ export function buildReport(ctx, {
     '',
     '## 1. 하려던 일',
     '',
-    `이 PC 에 IRIS 체계 전체를 설치하고, 실행기·에이전트·중계기·IRIS 창·도구·작업 폴더·지침을 **인터넷 없이** 세팅하려 했습니다. 고른 구독은 ${subsWord}입니다.`,
+    `인터넷에 연결하지 않고 IRIS 창과 도구를 설치하고 작업 폴더와 지침을 준비하는 과정입니다. 선택한 구독은 ${subsWord}입니다.`,
     '',
     '## 2. 기존 자료의 안전',
     '',
