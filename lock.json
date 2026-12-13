@@ -355,12 +355,6 @@
       "include": ["build_graph.py", "validate.py", "query.py", "render_view.py", "check_fresh.py", "view_data.py", "view_app.js", "view_template.html"],
       "redact": [
         {
-          "file": "build_graph.py",
-          "findRegex": "existing_id\\(dom\\) == \"iris:[a-z0-9]{8}\"",
-          "replace": "existing_id(dom) == \"iris:00000002\"",
-          "note": "개발 노트북에만 있는 보관 폴더의 등록번호를 배포본에서 예시 번호로 바꾼다. 원본은 그대로 둔다."
-        },
-        {
           "file": "query.py",
           "findRegex": "iris:[a-z0-9]{8}",
           "replace": "iris:00000001",
