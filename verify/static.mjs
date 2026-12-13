@@ -451,25 +451,24 @@ async function main() {
       `${smoke.detail}; zip lib/={run,zip,net}.mjs ${packedLibOk && packedNetOk ? 'present' : 'MISSING'}, zip lock.json ${packedLockOk ? 'present' : 'MISSING'}`,
     );
 
-    // ⑩ (T09) payload tree shape -- exactly the 9 v2 top-level folders
-    // (runtime/agents/relay/face/dash/tools/setup/policy/updater), and the
-    // retired v1 `guides` folder must be absent. This is the shape
-    // build/pack.mjs's addRepoPayloadSources()/collect() produce; the check
-    // just asserts the shipped zip actually has it.
-    const REQUIRED_PAYLOAD_FOLDERS = ['runtime', 'agents', 'relay', 'face', 'dash', 'tools', 'setup', 'policy', 'updater'];
+    // 옛 판에는 중계기와 대시보드가 모두 필요하다. 공식 로그인 판에는 둘 다 없어야 한다.
+    const REQUIRED_PAYLOAD_FOLDERS = ['runtime','agents','face','tools','setup','policy','updater'];
+    if(lock.package?.gateMode!=='official')REQUIRED_PAYLOAD_FOLDERS.push('relay','dash');
     {
       const present = fs.readdirSync(payloadDir, { withFileTypes: true })
         .filter((e) => e.isDirectory())
         .map((e) => e.name);
       const missingFolders = REQUIRED_PAYLOAD_FOLDERS.filter((f) => !present.includes(f));
-      const hasGuides = present.includes('guides');
-      const ok = missingFolders.length === 0 && !hasGuides;
+      const extraFolders=present.filter(f=>!REQUIRED_PAYLOAD_FOLDERS.includes(f));
+      const packedMode=JSON.parse(fs.readFileSync(path.join(tmpDir,'lock.json'),'utf8')).package?.gateMode;
+      const sameMode=packedMode===lock.package?.gateMode;
+      const ok = missingFolders.length === 0 && extraFolders.length===0 && sameMode;
       record(
-        '⑩ payload tree = 9 folders, guides absent',
+        '⑩ 설치 부품 폴더와 IRIS Gate 연결 방식이 일치한다',
         ok,
         ok
           ? `present: ${REQUIRED_PAYLOAD_FOLDERS.join(', ')}`
-          : `${missingFolders.length ? `missing: ${missingFolders.join(', ')}; ` : ''}${hasGuides ? 'guides/ still present (v1 leftover)' : ''}`,
+          : `missing=${missingFolders.join(',')} extra=${extraFolders.join(',')} sameMode=${sameMode}`,
       );
     }
 
@@ -758,15 +757,35 @@ async function main() {
       const server = read('installer/server.mjs');
       if (!/import \{ trustSystemRoots \} from '\.\/lib\/systemca\.mjs'/.test(server) || !/const ca = trustSystemRoots\(\)/.test(server)) problems.push('server.mjs does not call trustSystemRoots()');
       if (!/setDefaultCACertificates/.test(read('installer/lib/systemca.mjs'))) problems.push('lib/systemca.mjs lacks setDefaultCACertificates');
-      if (!/\$env:NODE_USE_SYSTEM_CA = '1'/.test(read('payload/relay/teamclaude-manage.ps1'))) problems.push('relay/teamclaude-manage.ps1 does not set NODE_USE_SYSTEM_CA');
+      const manualGate = lock.package?.gateMode === 'official';
+      if (manualGate) {
+        if (!server.includes("const claudeLoggedIn = () => installedMode(state.soul?.root)!=='official'") ||
+            !server.includes('if (!claudeLoggedIn())')) problems.push('공식 로그인에서 예전 열쇠 발급 요청이 차단되지 않습니다.');
+        const expectedAbsent=['teamclaude','manage','dash','iris-auth'];
+        for(const id of expectedAbsent){
+          if(lock.parts[id] || manifest.parts[id])problems.push('자동전환 부품이 들어 있습니다. '+id);
+        }
+        for(const file of ['payload/relay','payload/dash','payload/tools/iris-auth.zip']){
+          if(fs.existsSync(path.join(tmpDir,file)))problems.push('제외한 파일이 남아 있습니다. '+file);
+        }
+        const cli=read('installer/lib/official-gate.mjs');
+        if(!cli.includes('officialStatus(provider,{env,tools})') || !cli.includes('officialLogin(provider,signal,env,tools)'))problems.push('이 설치본의 공식 프로그램을 사용하지 않습니다.');
+        const shims=read('installer/lib/shims.mjs');
+        if(!shims.includes('rem IRIS Gate official')||!shims.includes('forced_login_method=chatgpt'))problems.push('공식 로그인 실행 설정이 없습니다.');
+      }else if (!/\$env:NODE_USE_SYSTEM_CA = '1'/.test(read('payload/relay/teamclaude-manage.ps1'))) problems.push('relay/teamclaude-manage.ps1 does not set NODE_USE_SYSTEM_CA');
       const adaptersSrc = read('installer/setup/adapters.mjs');
       if (!adaptersSrc.includes(`PS_TRUST_SYSTEM_CA = "if (-not $env:NODE_USE_SYSTEM_CA) { $env:NODE_USE_SYSTEM_CA = '1' }"`)) problems.push('setup/adapters.mjs lacks the only-when-empty NODE_USE_SYSTEM_CA line for hooks');
       // The notice hook is built with psRunQuietTimed (inner time limit, always exit 0, no error text) -- not psRun, which the four blocking hooks keep.
-      if (!adaptersSrc.includes("return `${PS_TRUST_SYSTEM_CA}; ${psRunQuietTimed({ waitMs: innerTimeoutMs, startupLimitMs }, node, script, '--hook')}`") || !/command: authNoticeHookCommand\(nodeExePath\(root\), authStatus\)/.test(adaptersSrc)) problems.push('setup/adapters.mjs: the login-key notice hook (node status.mjs --hook) is not built with the NODE_USE_SYSTEM_CA line');
+      if (manualGate) {
+        if (!adaptersSrc.includes('if(official)groups.SessionStart=groups.SessionStart.filter(') ||
+            !adaptersSrc.includes('if(official && Array.isArray(data.hooks?.SessionStart))') ||
+            !adaptersSrc.includes('historicalAuthNoticeCommands(nodeExePath(root),noticeScript)'))
+          problems.push('수동 로그인에서 기존 로그인 열쇠 만료 확인이 제거되지 않습니다.');
+      } else if (!adaptersSrc.includes("return `${PS_TRUST_SYSTEM_CA}; ${psRunQuietTimed({ waitMs: innerTimeoutMs, startupLimitMs }, node, script, '--hook')}`") || !/command: authNoticeHookCommand\(nodeExePath\(root\), authStatus\)/.test(adaptersSrc)) problems.push('setup/adapters.mjs: the login-key notice hook (node status.mjs --hook) is not built with the NODE_USE_SYSTEM_CA line');
       // 2.0.66 adds a sixth: the one-year-key helper the installer starts with the bundled node when the person
       // presses the card (installer/lib/longkey.mjs). Its child env gets the variable only when it is empty.
       // (tests/online-longkey.test.mjs holds the same line against the source, so this check cannot drift unnoticed.)
-      if (!read('installer/lib/longkey.mjs').includes("if (childEnv.NODE_USE_SYSTEM_CA == null || childEnv.NODE_USE_SYSTEM_CA === '') childEnv.NODE_USE_SYSTEM_CA = '1';")) problems.push('lib/longkey.mjs does not set NODE_USE_SYSTEM_CA (only when empty) for the one-year-key helper');
+      if (!manualGate && !read('installer/lib/longkey.mjs').includes("if (childEnv.NODE_USE_SYSTEM_CA == null || childEnv.NODE_USE_SYSTEM_CA === '') childEnv.NODE_USE_SYSTEM_CA = '1';")) problems.push('lib/longkey.mjs does not set NODE_USE_SYSTEM_CA (only when empty) for the one-year-key helper');
       const updZip = path.join(payloadDir, 'updater', 'iris-updater.zip');
       if (!fs.existsSync(updZip)) problems.push('missing payload/updater/iris-updater.zip');
       else {
@@ -791,7 +810,7 @@ async function main() {
       // this list, so a new point never edits a number by hand.
       const laterLaunchPoints = [];
       // (2.0.66) the one-year-key helper: its check is the lib/longkey.mjs line above.
-      laterLaunchPoints.push('one-year-key helper');
+      if (!manualGate) laterLaunchPoints.push('one-year-key helper');
       // (2.0.66) IRIS Doctor: its start file launches the bundled node, and that
       // Node probes the vendor servers itself (the "internet" group of a
       // check-up). Read from the part zip that was packed: lib\trust.mjs adds the
@@ -804,8 +823,10 @@ async function main() {
         laterLaunchPoints.push('IRIS Doctor');
       }
       record(
-        `㉒ IRIS-started Node trusts the Windows certificate store too (installer, relay, updater, session-start hook${laterLaunchPoints.map((n) => `, ${n}`).join('')})`,
+        manualGate ? '㉒ 공식 로그인 설치본의 윈도우 인증서 설정과 예전 열쇠 발급 차단 확인' :
+          `㉒ IRIS-started Node trusts the Windows certificate store too (installer, relay, updater, session-start hook${laterLaunchPoints.map((n) => `, ${n}`).join('')})`,
         problems.length === 0,
+        problems.length === 0 && manualGate ? `설치 시작과 설치 서버, 업데이트, ${laterLaunchPoints.join(", ")} 확인` :
         problems.length === 0 ? `${5 + laterLaunchPoints.length} launch point(s) wired` : problems.join('; '),
       );
     }

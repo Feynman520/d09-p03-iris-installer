@@ -44,6 +44,18 @@ OPENAI_BASE = "https://api.openai.com/v1"
 DEFAULT_API_MODEL = "gpt-image-2.5-sunburst"   # 모델 목록 조회가 실패했을 때의 마지막 보루
 CODEX_TIMEOUT = 600
 
+def manual_install():
+    folder = TOOLS_DIR
+    root = folder.parents[2] if folder.name == "tools" and folder.parent.name == "claude" and folder.parent.parent.name == "_agent" else IRIS_ROOT
+    setup = root / "_agent" / "setup"
+    if not (setup / "iris-gate-mode.json").exists() and not (setup / "package-receipt.json").exists():
+        return False
+    try:
+        return load_codex_ready().official_mode()
+    except Exception:
+        # 설치 기록이 깨졌을 때도 호출 요금이 따로 드는 경로로 넘어가지 않는다.
+        return True
+
 
 # ---------- 공통 ----------
 def log(msg):
@@ -234,7 +246,17 @@ def gen_codex(prompt, size, quality, refs, out, transparent, simulate_fail=False
     """성공 시 (True, info dict) / 실패 시 (False, 사유)"""
     if simulate_fail:
         return False, "simulated codex failure"
-    codex = shutil.which("codex")
+    manual=manual_install()
+    if manual:
+        helper=load_codex_ready()
+        if not helper.official_mode() or not helper.official_ready()[0]:
+            return False,"IRIS Gate에서 선택한 계정의 로그인을 확인해 주세요."
+        root=helper.gate_root()
+        codex=str(root / "_agent" / "shared" / "shims" / "codex.cmd")
+        if not pathlib.Path(codex).is_file() or "rem IRIS Gate official" not in pathlib.Path(codex).read_text(encoding="ascii"):
+            return False,"코덱스 실행 프로그램을 확인해 주세요."
+    else:
+        codex = shutil.which("codex")
     if not codex:
         return False, "codex CLI not found"
     work = pathlib.Path(os.environ.get("TEMP", ".")) / "iris-gen-image" / uuid.uuid4().hex[:8]
@@ -247,16 +269,20 @@ def gen_codex(prompt, size, quality, refs, out, transparent, simulate_fail=False
     # 죽고 API 과금 폴백으로 빠진다(--ref 를 준 호출이 전부 폴백되던 고장). `--` 로 옵션을 끝낸 뒤 프롬프트를 둔다.
     if refs:
         cmd.append("--")
-    cmd.append(build_codex_prompt(prompt, size, quality, refs, transparent))
+    request=build_codex_prompt(prompt, size, quality, refs, transparent)
+    cmd.append("-" if manual else request)
     t0 = time.time()
     try:
-        p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        p = subprocess.Popen(cmd, stdin=subprocess.PIPE if manual else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     except Exception as e:
+        shutil.rmtree(work, ignore_errors=True)
         return False, f"codex spawn failed ({type(e).__name__})"
     try:
-        so, se = p.communicate(timeout=CODEX_TIMEOUT)
+        so, se = p.communicate(input=request.encode("utf-8"), timeout=CODEX_TIMEOUT) if manual else p.communicate(timeout=CODEX_TIMEOUT)
     except subprocess.TimeoutExpired:
         p.kill()   # 자기가 띄운 프로세스만 종료
+        p.wait(timeout=5)
+        shutil.rmtree(work, ignore_errors=True)
         return False, f"codex timeout after {CODEX_TIMEOUT}s"
     thread_id = None
     final_text = ""
@@ -274,14 +300,21 @@ def gen_codex(prompt, size, quality, refs, out, transparent, simulate_fail=False
             final_text = ev["item"].get("text", "")
     shutil.rmtree(work, ignore_errors=True)
     if p.returncode != 0:
+        if manual:
+            return False, "코덱스에서 요청을 완료하지 못했습니다. IRIS Gate에서 계정과 한도를 확인해 주세요."
         return False, f"codex exit {p.returncode}: {se.decode('utf-8','replace')[-300:].strip()}"
     # 생성물 회수: generated_images/<thread_id>/*.png (없으면 시작 시각 이후 새 PNG 전체 탐색)
     cands = []
-    if thread_id and (CODEX_HOME / "generated_images" / thread_id).exists():
-        cands = list((CODEX_HOME / "generated_images" / thread_id).glob("*.png"))
-    if not cands and (CODEX_HOME / "generated_images").exists():
+    image_root = (root / "_agent" / "codex" if manual else CODEX_HOME) / "generated_images"
+    if isinstance(thread_id, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,128}",thread_id):
+        requested = image_root / thread_id
+        if requested.is_dir() and requested.resolve().parent == image_root.resolve():
+            cands = [f for f in requested.glob("*.png") if f.is_file() and not f.is_symlink() and f.resolve().parent == requested.resolve()]
+    if not manual and not cands and (CODEX_HOME / "generated_images").exists():
         cands = [f for f in (CODEX_HOME / "generated_images").rglob("*.png") if f.stat().st_mtime >= t0 - 5]
     if not cands:
+        if manual:
+            return False, "이번 요청의 그림을 찾지 못했습니다."
         return False, f"codex produced no image (reply: {final_text[:120]!r})"
     src = max(cands, key=lambda f: f.stat().st_mtime)
     shutil.copyfile(src, out)
@@ -362,9 +395,21 @@ def main():
         if not pathlib.Path(r).exists():
             log(f"ref not found: {r}"); sys.exit(2)
 
-    key = load_openai_key()
+    manual=manual_install()
+    if manual and (a.provider=="api" or a.exact_size):
+        log("수동 계정 전환에서는 별도 요금이 드는 방식을 사용할 수 없습니다.")
+        sys.exit(4)
+    key = None if manual else load_openai_key()
     ok, names, reason, billing, helper_err = (False, [], "simulated: no codex", None, None) if a.simulate_no_codex else codex_accounts()
-    api_model = a.model or resolve_api_model(fast=a.fast, key=key)[0]
+    if manual:
+        if a.check:
+            log("IRIS Gate: provider=codex" if ok else "IRIS Gate: provider=none ("+reason+")")
+            sys.exit(0 if ok else 1)
+        if not ok or helper_err:
+            log("IRIS Gate에서 코덱스 계정과 사용 한도를 확인해 주세요. 요청은 보내지 않았습니다.")
+            sys.exit(4)
+        a.provider="codex"
+    api_model = None if manual else a.model or resolve_api_model(fast=a.fast, key=key)[0]
     if a.exact_size and a.provider == "auto":
         a.provider = "api"
         reason = "exact-size requested"
@@ -411,6 +456,9 @@ def main():
         if okc:
             info = res; provider = "codex"
         else:
+            if manual:
+                log("코덱스에서 그림을 만들지 못했습니다. 다른 계정이나 유료 연결로 다시 보내지 않았습니다.")
+                sys.exit(1)
             if "image_gen" in str(res):
                 plan = local_codex_plan()
                 res = f"{res} (local codex login plan={plan}{plan_hint(plan)})"

@@ -10,8 +10,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
+import { officialMode, profile, selected } from './official.mjs';
 export function doctorPaths(root) {
   const home = path.join(root, '_agent', 'doctor');
+  const manual=officialMode(root);
   return {
     home,
     cards: path.join(home, 'cards'),
@@ -23,8 +25,8 @@ export function doctorPaths(root) {
     codexNextPrefix: path.join(home, 'codex-home.next-'),
     codexSwap: path.join(home, 'codex-swap.json'), // 코덱스 폴더를 바꿔 끼는 동안만 있는 쪽지(도중에 끊겼을 때 되돌리는 근거)
     linkLock: path.join(home, 'link.lock'),        // 연결을 바꾸는 일은 한 번에 하나만
-    claudeHome: path.join(home, 'claude-home'),
-    codexHome: path.join(home, 'codex-home'),
+    claudeHome: manual?profile(root,'claude',selected(root,'claude')?.id):path.join(home, 'claude-home'),
+    codexHome: manual?profile(root,'codex',selected(root,'codex')?.id):path.join(home, 'codex-home'),
     work: path.join(home, 'work'),
     records: path.join(home, 'records'),
   };

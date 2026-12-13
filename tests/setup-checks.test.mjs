@@ -270,6 +270,24 @@ test('검사4: 훅 스크립트를 각각 파워셸 파서·py_compile·node --c
   assert.match(c.detail, /4개 전부 문법 정상/);
 });
 
+test('검사4: 새 설치에는 계정 확인 도구가 있어야 하며 옛 열쇠 알림으로 대신할 수 없다', async () => {
+  const root = newRoot('hooks-manual');
+  write(path.join(root, '_agent', 'claude', 'scripts', 'block-blanket-kill.ps1'), '# ps');
+  write(path.join(root, '_agent', 'claude', 'scripts', 'guard-iris-path.py'), '# py');
+  write(path.join(root, '_ontology', 'check_fresh.py'), '# py');
+  const calls=[];
+  const ctx={...ctxFor(root,{run:async(exe,args)=>{calls.push(args);return {code:0,out:'',err:''};}}),lock:{package:{gateMode:'official'}}};
+  const file=path.join(root,'_agent','shared','tools','face','daemon','official-tool.mjs');
+  write(file,'// official');
+  assert.equal((await checkHooks(ctx)).status,'pass');
+  assert.deepEqual(calls.at(-1),['--check',file]);
+  fs.unlinkSync(file);
+  write(path.join(root,'_agent','shared','tools','iris-auth','status.mjs'),'// old');
+  const missing=await checkHooks(ctx);
+  assert.equal(missing.status,'fail');
+  assert.match(missing.detail,/official-tool[.]mjs/);
+});
+
 test('검사4: 로그인 열쇠 알림 스크립트(status.mjs)가 없거나 문법이 깨졌으면 잡는다', async () => {
   const root = newRoot('hooks-auth');
   write(path.join(root, '_agent', 'claude', 'scripts', 'block-blanket-kill.ps1'), '# ps');

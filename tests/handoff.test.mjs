@@ -656,7 +656,8 @@ test('finish: steps.handoff=done, node cache removed, quit called', () => {
 // a built zip. P01 is a sibling checkout, so skip loudly when it is absent.
 function faceStyleCss() {
   const lock = JSON.parse(fs.readFileSync(path.join(REPO, 'lock.json'), 'utf8'));
-  const css = path.resolve(REPO, lock.parts.face.source, 'app', 'style.css');
+  const css = path.resolve(REPO, process.env.IRIS_FACE_SOURCE || lock.parts.face.source, 'app', 'style.css');
+  if (process.env.IRIS_RELEASE_GATE === '1') assert.ok(fs.existsSync(css), '배포용 IRIS 창의 기본 스타일을 찾지 못했습니다.');
   return fs.existsSync(css) ? css : null;
 }
 

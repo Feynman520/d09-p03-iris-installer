@@ -23,6 +23,20 @@ if mode == "pair":
     real.fetch_status = lambda timeout=5: status   # never touch the relay port from a test
     g.load_codex_ready = lambda: real
     print(json.dumps(g.codex_accounts()))
+elif mode == "manual":
+    helper = g.load_codex_ready()
+    helper.official_ready = lambda: (True, "ok")
+    g.load_codex_ready = lambda: helper
+    class ManualPopen:
+        def __init__(self, cmd, **kwargs):
+            assert cmd[-1] == "-" and "PROMPT-TEXT" not in cmd
+            self.returncode = 0
+        def communicate(self, input=None, timeout=None):
+            assert input and b"PROMPT-TEXT" in input
+            return json.dumps({"type":"thread.started","thread_id":rest[0]}).encode(), b""
+    g.subprocess.Popen = ManualPopen
+    ok, _ = g.gen_codex("PROMPT-TEXT","1024x1024","high",[],tools / "out.png",False)
+    print(json.dumps({"ok":ok}))
 elif mode == "cmd":
     seen = {}
 

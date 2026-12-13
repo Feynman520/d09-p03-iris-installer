@@ -116,8 +116,18 @@ export const CODEX_PROVIDER_LINES = Object.freeze([
   'supports_websockets = false',
 ]);
 
-export function agentShim(agent) {
+export function agentShim(agent,{official=false}={}) {
   const { envName, envDir, tool } = AGENT_SHIMS[agent];
+  if(official){
+    const clean=['TEAMCLAUDE_CONFIG','ANTHROPIC_BASE_URL','ANTHROPIC_AUTH_TOKEN','ANTHROPIC_API_KEY',
+      'CLAUDE_CODE_OAUTH_TOKEN','CLAUDE_CODE_OAUTH_TOKEN_FD','CLAUDE_CODE_USE_BEDROCK','CLAUDE_CODE_USE_VERTEX',
+      'CLAUDE_CODE_USE_FOUNDRY','ANTHROPIC_CUSTOM_HEADERS','CODEX_API_KEY','CODEX_ACCESS_TOKEN','CHATGPT_BASE_URL',
+      'OPENAI_API_KEY','OPENAI_BASE_URL','OPENAI_API_BASE','OPENAI_API_HOST','CLOUD_CODE_URL','GEMINI_API_KEY','GOOGLE_API_KEY'];
+    const options=agent==='codex'?' -c model_provider=openai -c forced_login_method=chatgpt':'';
+    return crlf(['@echo off','setlocal','rem IRIS Gate official',...clean.map(k=>'set "'+k+'="'),
+      'set "'+envName+'=%~dp0..\\..\\'+envDir+'"','set "PATH=%~dp0..\\tools\\node;%PATH%"',
+      'call "%~dp0..\\tools\\'+tool+'\\'+tool+'.cmd"'+options+' %*','exit /b %errorlevel%']);
+  }
   return crlf([
     '@echo off',
     'setlocal',
@@ -204,15 +214,41 @@ function writeIfChanged(file, text) {
 // ['claude','codex'] the user actually logged in with. A subscription that
 // was not chosen still has its files on disk but gets no shim, so it stays
 // asleep until the dashboard wakes it (설계.md 2-2, 5절 ③).
-export function writeShims(root, activeAgents = []) {
+export function writeShims(root, activeAgents = [], {official=false}={}) {
   const dir = shimsDir(root);
   fs.mkdirSync(dir, { recursive: true });
   const written = [];
   const changed = [];
+  if(official){
+    // 기존 IRIS가 등록한 시작 항목이 남아 있어도 이전 중계기를 실행하지 않는다.
+    // 설치기가 만들었던 것과 바이트가 같은 파일만 원본을 보관한 뒤 비활성화한다.
+    const old=[
+      ['relay-autostart.vbs',relayAutostartVbs(),"' IRIS Gate official\r\nWScript.Quit 0\r\n"],
+      ['relay-ensure.cmd',relayEnsureCmd(),crlf(['@echo off','rem IRIS Gate official','exit /b 0'])],
+      ['relay-ensure.mjs',relayEnsureMjs(),'// IRIS Gate official\n'],
+    ];
+    const replacements=[];
+    for(const [name,prev,stub] of old){
+      const file=path.join(dir,name);
+      if(!fs.existsSync(file))continue;
+      const stat=fs.lstatSync(file);
+      if(!stat.isFile()||stat.nlink!==1)throw new Error('기존 자동 시작 파일의 위치를 확인해 주세요.');
+      const bytes=fs.readFileSync(file);
+      if(bytes.equals(Buffer.from(stub)))continue;
+      if(!bytes.equals(Buffer.from(prev)))throw new Error('사용자가 수정한 자동 시작 파일을 보존하고 설치를 멈췄습니다. '+name);
+      const backup=file+'.before-gate';
+      if(fs.existsSync(backup) && (!fs.lstatSync(backup).isFile()||!fs.readFileSync(backup).equals(bytes)))throw new Error('기존 자동 시작 사본을 확인해 주세요.');
+      replacements.push({file,backup,stub});
+    }
+    for(const {file,backup,stub} of replacements){
+      if(!fs.existsSync(backup))fs.copyFileSync(file,backup,fs.constants.COPYFILE_EXCL);
+      if(writeIfChanged(file,stub))changed.push(file);
+    }
+  }
 
   for (const [name, text] of [
     ['node.cmd', nodeShim()], ['git.cmd', gitShim()], ['python.cmd', pythonShim()], ['py.cmd', pyShim()],
-    ['relay-ensure.cmd', relayEnsureCmd()], ['relay-ensure.mjs', relayEnsureMjs()], ['relay-autostart.vbs', relayAutostartVbs()],
+    ...(official?[]:[['relay-ensure.cmd', relayEnsureCmd()], ['relay-ensure.mjs', relayEnsureMjs()], ['relay-autostart.vbs', relayAutostartVbs()]]),
   ]) {
     const file = path.join(dir, name);
     if (writeIfChanged(file, text)) changed.push(file);
@@ -222,7 +258,7 @@ export function writeShims(root, activeAgents = []) {
   for (const agent of ['claude', 'codex']) {
     if (!activeAgents.includes(agent)) continue;
     const file = path.join(dir, `${agent}.cmd`);
-    if (writeIfChanged(file, agentShim(agent))) changed.push(file);
+    if (writeIfChanged(file, agentShim(agent,{official}))) changed.push(file);
     written.push(file);
   }
   return { dir, written, changed };

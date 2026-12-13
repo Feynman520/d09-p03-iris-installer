@@ -62,6 +62,59 @@ function py(t, args) {
 }
 const gen = (t, args) => py(t, [t.script, ...args]);
 
+test('수동 전환에서는 계정을 확인하지 못해도 이전 중계기나 유료 연결로 넘어가지 않는다',()=>{
+  const t=makeTools('manual-official');
+  const setup=path.join(t.base,'_agent','setup');
+  fs.mkdirSync(setup,{recursive:true});
+  const flag=path.join(setup,'iris-gate-mode.json');
+  const ready=path.join(t.tools,'codex-ready.py');
+  fs.writeFileSync(flag,'{"version":1,"mode":"official"}');
+  let r=py(t,[ready,'--json']);
+  assert.equal(r.code,1);
+  assert.equal(JSON.parse(r.out.trim().split(/\r?\n/).slice(0,-1).join('\n')).reason,'gate-missing');
+  r=gen(t,['--check']);
+  assert.equal(r.code,1);
+  assert.match(r.out,/IRIS Gate: provider=none/);
+  assert.doesNotMatch(r.out,/provider=api|candidate model|local codex login|teamclaude/i);
+  for(const args of [['--provider','api'],['--exact-size']]){
+    assert.equal(gen(t,['--check',...args]).code,4);
+  }
+  fs.writeFileSync(flag,'{');
+  assert.equal(gen(t,['--check']).code,1);
+  fs.writeFileSync(flag,'{"version":1,"mode":"official"}');
+  fs.writeFileSync(ready,'def official_mode(): return True\ndef readiness(cli_check=True): return {"ok":True,"accounts":["selected"],"kind":"ready","reason":"ok"}\n');
+  assert.match(gen(t,['--check']).out,/provider=codex/);
+  const prompt=path.join(t.base,'request.txt');
+  const out=path.join(t.base,'never.png');
+  fs.writeFileSync(prompt,'test');
+  r=gen(t,['--prompt-file',prompt,'--out',out,'--simulate-codex-fail']);
+  assert.equal(r.code,1);
+  assert.match(r.out,/다시 보내지 않았습니다/);
+  assert.equal(fs.existsSync(out),false);
+});
+
+test('그림은 현재 설치 폴더에서 해당 요청의 결과만 가져온다',{skip},()=>{
+  const t=makeTools('manual-image-root');
+  const put=(parts,value)=>{
+    const file=path.join(t.base,...parts);
+    fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,value);
+  };
+  put(['_agent','setup','iris-gate-mode.json'],'{"version":1,"mode":"official"}');
+  put(['_agent','shared','shims','codex.cmd'],'rem IRIS Gate official');
+  const id='f4384f13-846c-4c01-9322-0477ceb764b9';
+  put(['_agent','codex','generated_images',id,'test.png'],'right');
+  put(['codex','generated_images',id,'test.png'],'wrong');
+  const exec=tid=>{
+    const r=py(t,[PROBE,t.tools,'manual',tid]);
+    assert.equal(r.code,0,r.err);
+    return JSON.parse(r.out).ok;
+  };
+  assert.equal(exec(id),true);
+  assert.equal(fs.readFileSync(path.join(t.tools,'out.png'),'utf8'),'right');
+  assert.equal(exec('../generated_images/'+id),false);
+  assert.equal(exec('unrelated'),false);
+});
+
 // 가짜 로그인 파일: 요금제 칸만 뜻이 있고, 나머지는 "출력되면 안 되는 표식"이다.
 function fakeAuth(plan) {
   const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');

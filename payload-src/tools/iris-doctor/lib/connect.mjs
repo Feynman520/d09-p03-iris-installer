@@ -23,6 +23,7 @@ import { doctorPaths, ensureHome, writeAtomic, readJsonFile } from './home.mjs';
 import { acquireFileLock, fileLockLive } from './lock.mjs';
 import { stageClaudeFromIris, commitClaude, discardClaude, prepareCodexHome, stageCodexHome, commitCodex, discardCodex, codexLoggedIn, readCard, recordProbe, withLinkLock, keyPrint, treatingNow, irisKeyUsable } from './link.mjs';
 import { probeOnce } from './commands.mjs';
+import { officialMode,newProfile,selected,remember,loginArgs } from './official.mjs';
 import { runAgent } from './launch.mjs';
 import { note } from './journal.mjs';
 
@@ -104,7 +105,9 @@ export async function startJob({ root, ctx, service, mode = 'link', now = Date.n
   const cp = connectPaths(root), paths = doctorPaths(root);
   if (treatingNow(root, now)) return no('treating');
   if (fileLockLive(cp.lock, { now, isAlive, abandonMs: JOB_ABANDON_MS })) return no('busy');
-  if (mode === 'verify') {
+  if(officialMode(root)){
+    if(mode==='verify'&&!selected(root,service))return no('no-card');
+  }else if (mode === 'verify') {
     const card = readCard(root, service);
     if (!card || (service === 'claude' ? !card.token : !codexLoggedIn(paths.codexHome))) return no('no-card');
   } else if (service === 'claude') {
@@ -182,6 +185,33 @@ export async function runJob({ root, ctx, id, service, mode = 'link', clock = ()
   };
 
   // 클로드 = IRIS 1년 열쇠의 사본. 처음이거나 같은 열쇠면 곧바로 카드, 다른 열쇠면 후보 → 확인에 성공한 그 열쇠만 바꿔 낀다.
+  const manualLink=async()=>{
+    const kind=service;
+    let card=selected(root,kind);
+    if(mode==='link'){
+      const deadline=clock()+loginMs;
+      for(;;){
+        if(cancelled)return CANCELLED;
+        if(clock()>=deadline)return fail('timeout');
+        const profileId=newProfile(root,kind);
+        phase='waiting';control={};
+        put(phase,{deadline:iso(deadline)});
+        const lr=await run({kind,root,toolsDir,profileId,purpose:'login',args:loginArgs(kind),capture:true,
+          timeoutMs:Math.max(1,deadline-clock()),now:clock(),control,...extra});
+        phase='between';
+        if(cancelled||lr.stopped==='cancel')return CANCELLED;
+        if(lr.stopped==='reopen'&&!lr.alive)continue;
+        if(lr.blocked)return fail('blocked');
+        if(lr.code!==0)return fail(lr.timeout?'timeout':lr.error?'no-program':'no-login');
+        card={id:profileId};break;
+      }
+    }
+    if(!card)return fail('no-card');
+    const p=await check({kind,card});
+    if(cancelled || mine(cp.cancel))return CANCELLED;
+    if(p.ok||mode==='verify')remember({root,kind,id:card.id,ok:!!p.ok,account:p.account,now:clock(),write:writeAtomic,activate:mode==='link'});
+    return p.ok?LINKED:fail(probeWhy(p));
+  };
   const claudeLink = async () => {
     const s = stageClaudeFromIris({ root, claudeDir: ctx?.claudeDir, now: clock() });
     if (!s.ok) return fail(KEY_WHY.has(s.why) ? s.why : 'failed');
@@ -250,6 +280,7 @@ export async function runJob({ root, ctx, id, service, mode = 'link', clock = ()
     else {
       const r = await withLinkLock(root, ({ recovered }) => {
         if (service === 'codex' && recovered === 'failed') return fail('stuck'); // 끊긴 바꿔 끼기를 아직 정리하지 못함 — 코덱스 폴더를 건드리지 않는다
+        if(officialMode(root))return manualLink();
         return mode === 'verify' ? verify() : service === 'claude' ? claudeLink() : codexLink();
       }, { now: clock(), pid, refuseIf: () => treatingNow(root, clock()) });
       end = r?.busy ? fail(treatingNow(root, clock()) ? 'treating' : 'busy') : STATES.includes(r?.state) ? r : fail('failed');

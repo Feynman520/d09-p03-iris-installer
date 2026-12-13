@@ -290,7 +290,8 @@ test('defaultWorkBase: 저장소 경로가 ASCII 면 _build 안, ASCII 가 아�
   // 저장소 경로의 ASCII 아닌 글자가 따라 들어가지 않는다(임시 폴더 자체가 ASCII 가 아닌 PC 는 그 폴더를 그대로 쓴다).
   const here = defaultWorkBase();
   const nonAscii = (s) => [...s].some((ch) => ch.codePointAt(0) > 127);
-  assert.equal(here.moved, nonAscii(path.join(REPO, '_build', 'firstrun-probe')));
+  assert.equal(here.moved, nonAscii(path.join(REPO, '_build', 'firstrun-probe'))||fs.existsSync(path.join(REPO,'CLAUDE.md')));
+  if(fs.existsSync(path.join(REPO,'CLAUDE.md')))assert.equal(here.moved,true,'설치 사용자에게는 개발용 지침이 없다');
   if (here.moved) {
     assert.equal(here.base, path.join(os.tmpdir(), 'iris-firstrun-probe'));
     assert.ok(!here.base.startsWith(REPO), '작업 폴더가 저장소 밖이다');
@@ -304,6 +305,12 @@ test('parseArgs: 기본값 · 모르는 인수 · 값 없는 인수', () => {
   assert.equal(parseArgs(['--control', 'no-nudges']).compare, true, '대조군은 언제나 견주기(잠금 판 검증 통과로 끝날 수 없다)');
   assert.equal(parseArgs(['--codex-auth', 'chatgpt']).compare, true);
   assert.equal(parseArgs(['--codex-auth', 'apikey']).compare, false);
+  const manual={official:true};
+  assert.equal(parseArgs([],manual).codexAuth,'chatgpt');
+  assert.equal(parseArgs([],manual).compare,false);
+  assert.equal(parseArgs(['--codex-auth','chatgpt'],manual).compare,false);
+  assert.equal(parseArgs(['--codex-auth','apikey'],manual).compare,true);
+  assert.equal(parseArgs(['--control','no-nudges'],manual).compare,true);
   assert.equal(parseArgs(['--agent', 'codex', '--keep']).keep, true);
   assert.throws(() => parseArgs(['--agent', 'gemini']), /--agent/);
   assert.throws(() => parseArgs(['--bogus']), /모르는 인수/);
@@ -316,6 +323,22 @@ test('parseArgs: 기본값 · 모르는 인수 · 값 없는 인수', () => {
 // 격리 — 죽은 주소 · 자식 환경 · 가짜 영혼
 // ---------------------------------------------------------------------------
 
+test('공식 로그인 첫 실행 시험은 가상 작업 공간에만 답하고 모델 호출과 다른 요청은 거절한다',async()=>{
+  const dead=await startDeadServer({workspace:true});
+  try{
+    const endpoint=dead.url+'/api/codex/accounts/check';
+    const r=await fetch(endpoint);
+    assert.equal(r.status,200);
+    const {accounts}=await r.json();
+    assert.equal(accounts.length,1);
+    assert.equal(accounts[0].id,'probe-account');
+    assert.equal(accounts[0].workspace_backend_origin,'https://127.0.0.1:'+dead.port);
+    assert.equal((await fetch(endpoint,{method:'POST'})).status,503);
+    assert.equal((await fetch(dead.url+'/v1/responses',{method:'POST'})).status,503);
+    assert.equal((await fetch(dead.url+'/v1/models')).status,503);
+    assert.equal(dead.workspaceReplies(),1);
+  }finally{await dead.close();}
+});
 test('startDeadServer: 무엇이 와도 503, 프록시 CONNECT 도 503, 받은 것은 메서드 · 호스트 · 경로만 적는다', async () => {
   const dead = await startDeadServer();
   try {
@@ -352,9 +375,19 @@ test('isolatedEnv: 설정 · 홈 · 임시 폴더는 전부 작업 폴더 안, �
   assert.ok(!Object.values(env).some((v) => String(v).includes('127.0.0.1:3456')), '살아 있는 중계기 주소가 어디에도 없다');
 });
 
+test('새 IRIS Gate의 첫 실행 시험은 공식 로그인만 선택하고 모든 시험 주소를 이 컴퓨터에 한정한다',async()=>{
+  const root=path.join(tmp,'seed-official','soul');
+  await seedSoul({root,lock:LOCK,deadUrl:'http://127.0.0.1:9'});
+  const cfg=fs.readFileSync(codexConfigTomlPath(root),'utf8');
+  assert.match(cfg,/^openai_base_url = "http:\/\/127\.0\.0\.1:9\/v1"$/m);
+  assert.match(cfg,/^chatgpt_base_url = "http:\/\/127\.0\.0\.1:9"$/m);
+  assert.match(cfg,/^forced_login_method = "chatgpt"$/m);
+  assert.doesNotMatch(cfg,/3456|^model_provider\s*=|^\[model_providers\./m);
+  assert.doesNotMatch(fs.readFileSync(claudeSettingsPath(root),'utf8'),/iris-auth/);
+});
 test('seedSoul: 설정은 설치기 함수가 쓴 그대로 — 씨앗 · 훅 · 코덱스 연결, 중계기 주소만 죽은 주소로', async () => {
   const root = path.join(tmp, 'seed', 'soul');
-  const s = await seedSoul({ root, lock: LOCK, deadUrl: 'http://127.0.0.1:9' });
+  const s = await seedSoul({ root, lock: {...LOCK,package:{...LOCK.package,gateMode:'legacy'}}, deadUrl: 'http://127.0.0.1:9' });
   const cj = JSON.parse(fs.readFileSync(claudeConfigJsonPath(root), 'utf8'));
   assert.equal(cj.hasCompletedOnboarding, true);
   for (const [k, v] of Object.entries(CLAUDE_START_NUDGES)) assert.equal(cj[k], v, k);

@@ -10,6 +10,7 @@ import * as adapters from '../installer/setup/adapters.mjs';
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOOKS_SRC = path.join(REPO, 'payload-src', 'policy', 'hooks');
 // 진짜 잠금표를 그대로 쓴다: dest·entry·env 가 바뀌면 이 시험이 먼저 깨져야 한다.
+import { legacyLoginParts } from './legacy-login-parts.mjs';
 const LOCK = JSON.parse(fs.readFileSync(path.join(REPO, 'lock.json'), 'utf8'));
 
 const tmp = fs.mkdtempSync(path.join(process.env.IRIS_TEST_TMP || os.tmpdir(), 'iris-t16-adapt-'));
@@ -57,7 +58,7 @@ function makePayload(label) {
   return dir;
 }
 
-function makeCtx(label, { apps = {}, edge = true, tools = {}, precheck } = {}) {
+function makeCtx(label, { apps = {}, edge = true, tools = {}, precheck, gateMode='legacy' } = {}) {
   const root = path.join(tmp, label, 'soul-IRIS');
   fs.mkdirSync(root, { recursive: true });
   makeTools(root, tools);
@@ -67,7 +68,7 @@ function makeCtx(label, { apps = {}, edge = true, tools = {}, precheck } = {}) {
     root,
     payloadDir: makePayload(label),
     manifest: { schema: 1, package: { version: '2.0.0' }, parts: {} },
-    lock: LOCK,
+    lock: {...LOCK, package:{...LOCK.package,gateMode},parts:gateMode==='legacy'?{...LOCK.parts,...legacyLoginParts}:LOCK.parts},
     choice: { subscriptions: ['claude'], leadAgent: 'claude' },
     precheck: precheck ?? { edge: { present: edge } },
     offline: true,
@@ -110,6 +111,36 @@ const agentFile = (root, ...segs) => path.join(root, '_agent', ...segs);
 
 // ---------------------------------------------------------------------------
 
+test('새 IRIS Gate 설치와 재설치에서는 중계기 설정과 기존 로그인 열쇠 알림을 만들지 않는다',async()=>{
+  assert.equal(LOCK.package.gateMode,'official');
+  const ctx=makeCtx('official-new',{gateMode:LOCK.package.gateMode});
+  const claude=path.join(ctx.root,'_agent','claude','settings.json');
+  const codex=path.join(ctx.root,'_agent','codex','config.toml');
+  await adapters.run(ctx);
+  const baseline=[claude,codex].map(f=>fs.readFileSync(f,'utf8'));
+  assert.doesNotMatch(baseline[0],/iris-auth|로그인 열쇠 만료/);
+  assert.match(baseline[0],/block-blanket-kill/);
+  assert.doesNotMatch(baseline[1],/^model_provider\s*=|^\[model_providers\.iris\]|3456/m);
+  await adapters.run(ctx);
+  assert.deepEqual([claude,codex].map(f=>fs.readFileSync(f,'utf8')),baseline);
+});
+test('기존 설치를 새 IRIS Gate로 바꾸면 설치기가 추가한 알림만 빼고 사용자 설정은 보존한다',async()=>{
+  const ctx=makeCtx('official-upgrade');
+  const claude=path.join(ctx.root,'_agent','claude','settings.json');
+  const codex=path.join(ctx.root,'_agent','codex','config.toml');
+  await adapters.run(ctx);
+  const settings=JSON.parse(fs.readFileSync(claude,'utf8'));
+  assert.match(JSON.stringify(settings),/iris-auth/);
+  settings.hooks.SessionStart.push({hooks:[{type:'command',command:'my-own-hook'}]});
+  fs.writeFileSync(claude,JSON.stringify(settings));
+  const prior=fs.readFileSync(codex,'utf8');
+  ctx.lock.package.gateMode='official';
+  await adapters.run(ctx);
+  const next=fs.readFileSync(claude,'utf8');
+  assert.doesNotMatch(next,/iris-auth/);
+  assert.match(next,/my-own-hook/);
+  assert.equal(fs.readFileSync(codex,'utf8'),prior);
+});
 test('adapters: 빈 루트 -> 클로드 설정 5파일 + 코덱스 설정 2파일을 만든다', async () => {
   const ctx = makeCtx('fresh', { apps: { office: true, hancom: true } });
   const { recorded, pending } = await adapters.run(ctx);
@@ -163,7 +194,7 @@ test('adapters: 빈 루트 -> 클로드 설정 5파일 + 코덱스 설정 2파�
   // 파워셸이 뜨는 데 이미 10초(바깥의 절반)를 넘겼으면 node 를 띄우지도 않는다.
   const notice = start[1].hooks[0].command;
   assert.ok(notice.includes(`$p.StartInfo.FileName = '${path.join(root, '_agent', 'shared', 'tools', 'node', 'node.exe')}';`));
-  assert.ok(notice.includes(`$p.StartInfo.Arguments = '"${under(root, `${LOCK.parts['iris-auth'].dest}/status.mjs`)}" --hook';`));
+  assert.ok(notice.includes(`$p.StartInfo.Arguments = '"${under(root, `${legacyLoginParts['iris-auth'].dest}/status.mjs`)}" --hook';`));
   assert.ok(notice.includes('$p.WaitForExit(5000)') && notice.includes('$p.Kill()'));
   assert.ok(notice.includes('if (([DateTime]::Now - $t0).TotalMilliseconds -lt 10000) { $p = New-Object'));
   assert.ok(notice.endsWith('} catch { }; exit 0'));

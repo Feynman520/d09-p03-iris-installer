@@ -45,6 +45,7 @@ import {
   preserveAside, restorePart, stripMotw, carryOver, defaultVerifiers,
 } from '../lib/install.mjs';
 import { writeShims, shimsDir } from '../lib/shims.mjs';
+import { usesOfficial, prepareMode } from '../lib/official-gate.mjs';
 import { portableTeamclaudeConfigPath } from '../lib/login.mjs';
 import { readReceipt, writeReceipt } from '../lib/receipt.mjs';
 import { listHolders, listFileHolders, splitHolders, holdersText } from '../lib/holders.mjs';
@@ -195,6 +196,7 @@ export const V2_LAYOUT = {
 // 못 하는 claude·document-skills)·뼈대 몫은 뺀다.
 export function partsToUnpack(ctx) {
   const lockParts = ctx?.lock?.parts ?? {};
+  const manual=usesOfficial(ctx);
   const known = new Set([...UNPACK_ORDER, ...Object.keys(lockParts)]);
   const ordered = [
     ...UNPACK_ORDER.filter((p) => lockParts[p]),
@@ -203,6 +205,7 @@ export function partsToUnpack(ctx) {
     ...Object.keys(lockParts).filter((p) => !UNPACK_ORDER.includes(p)),
   ];
   return ordered.filter((p) => {
+    if(manual && ['teamclaude','manage','dash','iris-auth'].includes(p))return false;
     if (SKELETON_OWNED.has(p)) return false;
     if (!known.has(p)) return false;
     const redistribute = lockField(ctx, p, 'redistribute');
@@ -1064,6 +1067,7 @@ export function childPathPrefix(root) {
 export async function runEnv(ctx) {
   const fs = ctx?.fs ?? nodeFs;
   const root = ctx?.root;
+  const official=usesOfficial(ctx);
   if (!root) throw new StageError('E-ENV', '설치 폴더 경로가 없어 환경을 준비할 수 없습니다.', { ctx: 'root' });
   const log = typeof ctx.log === 'function' ? ctx.log : () => {};
   const rel = (p) => path.relative(root, p).split(path.sep).join('\\') || '.';
@@ -1108,7 +1112,8 @@ export async function runEnv(ctx) {
 
   let shims;
   try {
-    shims = writeShims(root, agents);
+    shims = writeShims(root, agents, {official});
+    if(official)recorded.gateMode={mode:'official',created:prepareMode(ctx)};
   } catch (err) {
     throw new StageError('E-ENV', '명령 바로가기(shim)를 만들지 못했습니다.', { error: String(err?.message ?? err) });
   }
@@ -1139,8 +1144,7 @@ export async function runEnv(ctx) {
   const vars = {
     CLAUDE_CONFIG_DIR: claudeCfg,
     CODEX_HOME: codexHome,
-    ANTHROPIC_BASE_URL: RELAY_BASE_URL,
-    TEAMCLAUDE_CONFIG: teamclaudeConfig,
+    ...(official?{}:{ANTHROPIC_BASE_URL:RELAY_BASE_URL,TEAMCLAUDE_CONFIG:teamclaudeConfig}),
   };
   recorded.vars = { ...vars };
 
@@ -1160,7 +1164,7 @@ export async function runEnv(ctx) {
       }
       // 2.0.35: 로그온 자동 시작 — 중계기(3456)가 IRIS 창을 열지 않아도 떠 있게(어느 터미널에서나 claude/codex 가 되게).
       // 실패는 설치를 막지 않는다(기록만). 심 자체도 실행 때 중계기를 확인·기동하므로 이것은 두 번째 안전망이다.
-      if (typeof userpath.setRunKey === 'function') {
+      if (!official && typeof userpath.setRunKey === 'function') {
         const vbs = path.join(dir, 'relay-autostart.vbs');
         try {
           const r = await userpath.setRunKey('IRIS relay', `wscript.exe //nologo "${vbs}"`);
@@ -1256,14 +1260,11 @@ export function writeCodexInstalled(ctx, root, info) {
 //                          디스크에 이미 영수증이 있으면 **그 위에 `env` 칸만**
 //                          얹어 다시 쓴다(다른 칸은 한 글자도 건드리지 않는다).
 export function writeReceiptEnv(ctx, { root, claudeCfg, codexHome, teamclaudeConfig, shims, userEnv }) {
+  const official=usesOfficial(ctx);
   const env = {
     CLAUDE_CONFIG_DIR: claudeCfg,
     CODEX_HOME: codexHome,
-    ANTHROPIC_BASE_URL: RELAY_BASE_URL,
-    TEAMCLAUDE_CONFIG: teamclaudeConfig,
-    // 같은 값을 설치기 안쪽이 읽는 이름으로 한 번 더(v1 과 동일):
-    // login.mjs·server.mjs·Face 가 `env.teamclaudeConfig` 를 본다.
-    teamclaudeConfig,
+    ...(official?{gateMode:'official'}:{ANTHROPIC_BASE_URL:RELAY_BASE_URL,TEAMCLAUDE_CONFIG:teamclaudeConfig,teamclaudeConfig}),
     shims,
     pathShim: shims, // v1 이름(옛 영수증을 읽는 코드가 있다)
     applied: !!userEnv?.applied,

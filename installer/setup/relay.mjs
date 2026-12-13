@@ -32,6 +32,7 @@
 import nodeFs from 'node:fs';
 import path from 'node:path';
 import { StageError } from '../lib/errors.mjs';
+import { usesOfficial } from '../lib/official-gate.mjs';
 import { assertInside, ensureDir } from '../lib/paths.mjs';
 import { manageScriptPath } from '../lib/proxy.mjs';
 import { portableTeamclaudeConfigPath, defaultRelayConfig, ensureRelayConfigDefaults } from '../lib/login.mjs';
@@ -181,6 +182,13 @@ export async function run(ctx) {
   // 로그인(⑥-3)이 만든 계정이 중계기가 읽는 파일과 다른 파일에 쌓인다. 기본값은
   // 같은 함수(`portableTeamclaudeConfigPath`)지만, 영수증에 값이 있으면 **그것을
   // 정본으로 삼는다**(단, 영혼 밖을 가리키면 쓰지 않는다 — assertInside 가 막는다).
+  const official=usesOfficial(ctx);
+  if(official){
+    recorded.port=null;
+    recorded.mode='official';
+    recorded.dashboard={status:'integrated'};
+    recorded.summon={status:'unused'};
+  }else{
   const recordedCfg = ctx?.receipt?.env?.teamclaudeConfig;
   const cfgFile = assertInside(
     root,
@@ -220,6 +228,7 @@ export async function run(ctx) {
     recorded.dashboard = { status: 'skipped', reason: `${rel(dashLaunch)} 없음` };
     pending.push({ capability: '사용량 대시보드', reason: '대시보드 부품이 설치되지 않았습니다' });
     log(`[relay] 대시보드 부품이 없어 ${DASHBOARD_NAME} 를 건너뜀`);
+  }
   }
 
   // ── ③ IRIS Face.cmd + 바탕화면 바로가기 ───────────────────────────────
@@ -328,8 +337,10 @@ export async function run(ctx) {
   }
 
   // ── ④ 소환하기.cmd ───────────────────────────────────────────────────
-  const summon = putCmd(SUMMON_NAME, summonContent());
-  recorded.summon = { path: rel(summon.path), status: summon.status };
+  if(!official){
+    const summon = putCmd(SUMMON_NAME, summonContent());
+    recorded.summon = { path: rel(summon.path), status: summon.status };
+  }
 
   log(`[relay] 설정 뼈대·바로가기 준비 완료(새로 ${recorded.files.created.length}개, 그대로 ${recorded.files.kept.length}개)`
     + ' — 중계기는 시작하지 않음');

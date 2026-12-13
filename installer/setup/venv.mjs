@@ -160,6 +160,8 @@ function baseEnv(ctx) {
     PYTHONUTF8: '1',
     PYTHONIOENCODING: 'utf-8',
     UV_OFFLINE: '1',
+    // 이 설치는 동봉한 파일만 쓴다. 다른 설치가 남긴 불완전한 자료를 다시 읽지 않는다.
+    UV_NO_CACHE: '1',
   };
 }
 

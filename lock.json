@@ -8,7 +8,7 @@
     "dest 는 영혼 루트 기준 '폴더' 경로다(POSIX 구분자). '/' 는 영혼 루트 자체."
   ],
   "schema": 2,
-  "package": { "version": "2.0.71" },
+  "package": { "version": "2.0.72", "gateMode": "official" },
   "parts": {
     "node": {
       "kind": "url",
@@ -118,26 +118,6 @@
       "license": "Apache-2.0",
       "bin": "bin/codex.js"
     },
-    "teamclaude": {
-      "kind": "npm-prefix",
-      "npm": "@karpeleslab/teamclaude",
-      "version": "1.1.16",
-      "integrity": "sha512-aRwUO7xVldJGkYXp9FPNivQY2qC8rrBCer7sSL9ubf1s3SDLU+bPvGAqJjbcs5GIJY2jN871LAP9jUIXehyr3A==",
-      "integritySource": "npm registry dist.integrity (2026-09-15)",
-      "versionNote": "판 1.1.16 고정 -- patches/teamclaude/rules.json 이 이 판을 전제로 만들어졌다(올리지 않는다).",
-      "file": "relay/teamclaude-1.1.16+iris.zip",
-      "dest": "_agent/shared/tools/teamclaude",
-      "patches": "patches/teamclaude/rules.json",
-      "license": "MIT",
-      "bin": "src/index.js"
-    },
-    "manage": {
-      "kind": "file",
-      "source": "patches/teamclaude/teamclaude-manage.ps1",
-      "file": "relay/teamclaude-manage.ps1",
-      "dest": "_agent/shared/tools/teamclaude",
-      "license": "MIT"
-    },
     "face": {
       "kind": "dir",
       "source": "../P01-아이리스 페이스(IRIS-Face) 〖Local App〗",
@@ -147,26 +127,6 @@
       "dest": "_agent/shared/tools/face",
       "license": "MIT",
       "note": "판은 P01 package.json 에서 빌드 때 읽어 manifest 에 넣는다(손으로 적지 않는다). exclude 에서 '/' 가 없는 이름은 맨 위 칸만 가린다(AGENTS.md = 뿌리의 것) -- 안쪽 파일은 경로 앞머리로 적는다. 2.0.65: 창 저장소 안의 내부 지침 글(AGENTS.md · CLAUDE.md -- 만드는 사람용)을 제품 묶음에서 전부 뺀다: app/AGENTS.md · daemon/AGENTS.md · daemon/agents/AGENTS.md(뿌리의 둘과 scripts · _archive 안의 것은 이미 빠져 있다). 창 코드는 이 파일들을 읽지 않는다(읽는 AGENTS.md 는 사용자의 작업 폴더 것). 창 저장소에 지침 글이 새로 생기면 여기에 한 줄을 더한다 -- tests/collect.test.mjs 가 옆 폴더의 추적 파일 목록으로 빠진 것을 잡는다."
-    },
-    "dash": {
-      "kind": "dir",
-      "source": "C:/IRIS/_agent/claude/tools/teamclaude-dash",
-      "exclude": ["design", "tests", "AGENTS.md", "CLAUDE.md", "teamclaude-manage.last.log", "teamclaude-login.last.log"],
-      "redact": [
-        {
-          "file": "dashboard.html",
-          "findRegex": "const PLAN_LABELS=\\{[^}]*\\};",
-          "replace": "const PLAN_LABELS={};"
-        },
-        {
-          "file": "launch.mjs",
-          "findRegex": "Run by C:[\\\\/]+IRIS.*?\\. ",
-          "replace": "Run by the TeamClaude dashboard shortcut. "
-        }
-      ],
-      "file": "dash/teamclaude-dash.zip",
-      "dest": "_agent/shared/tools/teamclaude-dash",
-      "license": "MIT"
     },
     "updater": {
       "kind": "dir",
@@ -378,15 +338,7 @@
       "file": "tools/gen-image.zip",
       "dest": "_agent/claude/tools",
       "license": "MIT",
-      "note": "코덱스 구독 우선 -> OpenAI API 폴백. 키가 없으면 pending. 원본(이 PC 의 _agent/claude/tools/gen-image.py)은 설정 폴더 경로를 통째로 박아 두어 정화가 막았다 -- T08 이 CLAUDE_CONFIG_DIR·CODEX_HOME·IRIS_ROOT 에서 유도하도록 일반화한 사본을 저장소 안에 두고 그쪽을 잠근다(빌드가 이 PC 를 읽지 않아 재현된다). 2.0.65: 파일 하나에서 두 파일 묶음으로 -- gen-image.py 가 코덱스를 쓸 수 있는지(요금제 · 충전 크레딧)를 같은 폴더의 판정 도우미 codex-ready.py 에 묻는다. include 로 그 두 파일만 집는다(payload-src/tools 의 다른 것 -- iris-auth 폴더 · 사본 메모 -- 은 이 부품이 아니다). dest 는 사용자 파일과 섞여 사는 폴더라 통째로 바꾸지 않고 두 파일만 그 위에 놓는다(unpack.mjs 배치표 merge + files)."
-    },
-    "iris-auth": {
-      "kind": "dir",
-      "source": "payload-src/tools/iris-auth",
-      "file": "tools/iris-auth.zip",
-      "dest": "_agent/shared/tools/iris-auth",
-      "license": "MIT",
-      "note": "로그인 열쇠 만료 감시·1년 열쇠 발급 도구(status.mjs·longkey.mjs·lib.mjs + 시험). IRIS 창(Face paths.mjs authDir() = _agent/shared/tools/iris-auth)이 찾으면 설정 → 계정·보안 「로그인 열쇠」 절·만료 3일 전 알림·「1년 열쇠 받기」가 켜진다. 2.0.53 전에는 개발 PC 에만 있어 설치 PC 에서 그 절이 통째로 없었다(2026-11-02 사용자 신고). 원본은 개발 PC 의 _agent/claude/tools/iris-auth 이며, 실측 계정 이름을 뺀 사본을 저장소 안에 두고 그쪽을 잠근다(빌드가 이 PC 를 읽지 않아 재현된다). 예약 작업용 check-hidden.vbs 는 싣지 않는다 — 알림은 IRIS 창 데몬이 30분마다 부른다."
+      "note": "새 IRIS Gate에서는 사용자가 선택한 코덱스 계정을 공식 프로그램에서 확인한다. 계정을 확인할 수 없거나 그림 생성에 실패하면 멈춘다. 설치할 때는 두 파일만 교체하고 기존 사본을 남긴다."
     },
     "iris-doctor": {
       "kind": "dir",
@@ -402,6 +354,12 @@
       "source": "C:/IRIS/_ontology",
       "include": ["build_graph.py", "validate.py", "query.py", "render_view.py", "check_fresh.py", "view_data.py", "view_app.js", "view_template.html"],
       "redact": [
+        {
+          "file": "build_graph.py",
+          "findRegex": "existing_id\\(dom\\) == \"iris:[a-z0-9]{8}\"",
+          "replace": "existing_id(dom) == \"iris:00000002\"",
+          "note": "개발 노트북에만 있는 보관 폴더의 등록번호를 배포본에서 예시 번호로 바꾼다. 원본은 그대로 둔다."
+        },
         {
           "file": "query.py",
           "findRegex": "iris:[a-z0-9]{8}",

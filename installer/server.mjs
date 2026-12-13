@@ -43,6 +43,7 @@ import { createSetupRunner } from './lib/adapters/setup-runner.mjs';
 import { createOnlineRunner } from './lib/adapters/online-runner.mjs';
 // 2.0.66 「1년 열쇠 받기(권장)」 카드의 화면 글(순수 함수). 프로그램을 띄우는 쪽은 다른 온라인 일처럼 onlineRunner 로 부른다.
 import { longKeyMessage } from './lib/longkey.mjs';
+import { installedMode, cancelOfficialLogins, checkGateUpgrade } from './lib/official-gate.mjs';
 // Update mode only (POST /api/auto). The v1 `install()` is deliberately NOT
 // imported any more: an update runs the SAME v2 engine the wizard runs, with
 // the stages an update can change reset to `pending` first (lib/update-plan).
@@ -777,6 +778,8 @@ export function startServer({
   routes.set('POST /api/summary/confirm', withBody(async (body, req, res) => {
     if (!requireLocated(res)) return;
     const root = state.soul.root;
+    try {checkGateUpgrade(root,readLock(state.zipRoot));}
+    catch(err){sendJson(res,409,{ok:false,reason:'gate-mode',message:err.message});return;}
     if (!state.choice) {
       sendJson(res, 409, { ok: false, reason: 'no_choice', message: '구독 선택을 먼저 해 주세요.' });
       return;
@@ -885,6 +888,7 @@ export function startServer({
     const { runChecks } = await import('./setup/checks.mjs');
     const { normalizeContext } = await import('./setup/engine.mjs');
     // 중계기 설정 손질 뒤 살아 있는 중계기에 다시 읽게 한다(재시작 없음, 4초 안에 답 없으면 포기).
+    if(installedMode(root)!=='official'){
     const reloadRelay = async () => {
       const ac = new AbortController(); const t = setTimeout(() => ac.abort(), 4000);
       await fetch('http://127.0.0.1:3456/teamclaude/reload', { method: 'POST', signal: ac.signal }).catch(() => {}).finally(() => clearTimeout(t));
@@ -903,6 +907,7 @@ export function startServer({
       const { patched } = ensureRelayConfigDefaults(resolveTeamclaudeConfigPath({ root }));
       if (patched.length) { log(`relay config patched: ${patched.join(', ')}`); await reloadRelay(); }
     } catch (err) { log(`relay config defaults skipped: ${String(err?.message ?? err)}`); }
+    }
     const ctx = normalizeContext({ ...buildSetupContext(root), offline: false });
     const rc = await runChecks(ctx, { only: ['relay', 'relayCodex'] });
     return {
@@ -1179,7 +1184,7 @@ export function startServer({
     }
     save();
     // 2.0.66: `longKey` = 「1년 열쇠 받기(권장)」 카드의 상태(읽기만 — 아래 ⑦-부록). state.online 에 넣지 않으므로 상태 파일 · 영수증에는 가지 않는다.
-    sendJson(res, 200, { ok: true, step: state.step, ...state.online, running: onlineRunning, now: Date.now(), longKey: await longKeyView() });
+    sendJson(res, 200, { ok: true, step: state.step, ...state.online, official:installedMode(state.soul?.root)==='official', running: onlineRunning, now: Date.now(), longKey: await longKeyView() });
   });
 
   async function doLogin(body, res, { retry }) {
@@ -1279,6 +1284,10 @@ export function startServer({
   // 무슨 일이 있어도 던지지 않는다.
   async function prepareDoctor(root, where) {
     try {
+      if(installedMode(root)==='official'){
+        log(`doctor prepare (${where}): not called (official-login)`);
+        return;
+      }
       const r = await (doctorPrepareFn ?? prepareDoctorAccounts)({ root, noUserEnv: userEnvSkipped });
       log(`doctor prepare (${where}): ${doctorPrepareLine(r)}`);
     } catch (err) {
@@ -1314,7 +1323,7 @@ export function startServer({
     state.online.relay = { ...(state.online.relay ?? {}), state: 'running' };
     state.online.stage = 'relay';
     save();
-    const relay = await onlineRunner.startRelay({ root, nodeDir: state.nodeDir, log });
+    const relay = await onlineRunner.startRelay({ root, nodeDir: state.nodeDir, log, providers: state.choice?.subscriptions });
     state.online.relay = {
       state: relay?.ok ? (relay.state ?? 'done') : 'failed',
       accounts: relay?.accounts ?? 0,
@@ -1400,7 +1409,7 @@ export function startServer({
   let longKeySkipped = false;      // 「나중에」 — 메모리에만
   let longKeyEverStarted = false;  // 한 번이라도 띄웠을 때만 종료 길에서 정리한다
 
-  const claudeLoggedIn = () => (state.choice?.subscriptions ?? []).includes('claude')
+  const claudeLoggedIn = () => installedMode(state.soul?.root)!=='official' && (state.choice?.subscriptions ?? []).includes('claude')
     && state.online?.logins?.claude?.state === 'done';
 
   async function longKeyView() {
@@ -1469,6 +1478,7 @@ export function startServer({
   // 설치 창이 닫힐 때: 자기가 띄운 그 프로그램(PID 하나)만 끝낸다. 띄운 적이 없으면 아무것도 하지 않는다.
   // (서버 프로세스가 여기까지 오지 못하고 죽어도 자식은 남지 않는다 — lib/longkey.mjs 머리말.)
   async function stopOwnLongKey() {
+    if(state.soul?.root)cancelOfficialLogins(state.soul.root);
     if (!longKeyEverStarted || typeof onlineRunner.stopLongKey !== 'function') return;
     try { await onlineRunner.stopLongKey({ root: state.soul?.root }); } catch { /* 종료 길을 막지 않는다 */ }
   }
@@ -1757,7 +1767,7 @@ export function startServer({
       if (priorReceipt?.online?.completed === true || priorReceipt?.steps?.online === 'done') {
         try {
           forward({ part: 'relay-recheck', pct: 96, status: 'running' });
-          const relay = await onlineRunner.startRelay({ root, nodeDir: state.nodeDir, log });
+          const relay = await onlineRunner.startRelay({ root, nodeDir: state.nodeDir, log, providers:state.choice?.subscriptions??priorReceipt?.choice?.subscriptions });
           if (relay?.ok) {
             updateRecheck = await (relayRecheckFn ?? defaultRelayRecheck)(root);
             log(`auto recheck: ${updateRecheck.items.map((c) => `${c.id}=${c.status}`).join(' ')}`);
@@ -1872,6 +1882,8 @@ export function startServer({
     const manifest = readPayloadManifest(state.zipRoot);
     const lock = readLock(state.zipRoot);
     if (!manifest || !lock) return { status: 500, body: { ok: false, reason: 'payload_unreadable' } };
+    try {checkGateUpgrade(info.root??soulRoot,lock);}
+    catch(err){return {status:409,body:{ok:false,reason:'gate-mode',message:err.message}};}
 
     // 2.0.66 — 자리 선점: **첫 기다림(await) 앞에서** "진행 중"을 세운다. 전에는 아래의 프로그램 조회를 기다린 뒤에야
     // 세웠기 때문에, 그 사이에 들어온 둘째 진입(화면의 POST 가 둘 · POST + 800ms 자가 시작)이 같은 확인을 통과해

@@ -137,6 +137,7 @@ export function relayBlock(receipt) {
 export const LONGKEY_HOW_TO = '설정 → 계정 · 보안 → 1년 열쇠 받기';
 
 export function claudeLongKeyBlock(receipt, subscriptions = []) {
+  if(receipt?.env?.gateMode==='official')return {state:'not-needed',expiresAt:null,howTo:null};
   if (!subscriptions.includes('claude')) return { state: 'not-needed', expiresAt: null, howTo: null };
   const c = receipt?.online?.logins?.claude ?? {};
   const ms = Number(c.longKeyExpiresAt);
@@ -245,6 +246,7 @@ export function buildHandoff(ctx, {
     subscriptions,
     leadAgent,
     login,
+    ...(receipt?.env?.gateMode==='official'?{gateMode:'official'}:{}),
     relay: relayBlock(receipt),
     // 2.0.66: IRIS 창 세션용 클로드 1년 열쇠를 설치 때 받았는가(received · not-received · not-needed) — 안내용 한 줄, 판정에는 안 쓴다.
     claudeLongKey: claudeLongKeyBlock(receipt, subscriptions),
@@ -314,6 +316,7 @@ export function refreshHandoffAfterOnline(ctx, { fs = ctx?.fs ?? nodeFs, now = n
     ...prior,
     writtenAt: now.toISOString(),
     login,
+    ...(receipt?.env?.gateMode==='official'?{gateMode:'official'}:{}),
     relay: relayBlock(receipt),
     claudeLongKey: claudeLongKeyBlock(receipt, subscriptions),
     setup: { allDone: setup.allDone, failed: setup.failed },

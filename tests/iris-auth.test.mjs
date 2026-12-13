@@ -9,14 +9,16 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { UNPACK_ORDER, V2_LAYOUT } from '../installer/setup/unpack.mjs';
+import { legacyLoginParts } from './legacy-login-parts.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LOCK = JSON.parse(fs.readFileSync(path.join(REPO, 'lock.json'), 'utf8'));
 const SRC = path.join(REPO, 'payload-src', 'tools', 'iris-auth');
 
-test('잠금표: iris-auth 는 저장소 안 사본을 IRIS 창이 찾는 자리에 놓는다', () => {
-  const p = LOCK.parts['iris-auth'];
-  assert.ok(p, 'lock.json parts.iris-auth 없음');
+test('최신 설치기에서 1년 로그인 도구와 자동 중계기를 빼고 이전 설치본의 자리만 시험한다', () => {
+  assert.equal(LOCK.package.gateMode,'official');
+  for(const id of ['teamclaude','manage','dash','iris-auth'])assert.equal(LOCK.parts[id],undefined);
+  const p = legacyLoginParts['iris-auth'];
   assert.equal(p.kind, 'dir');
   assert.equal(p.source, 'payload-src/tools/iris-auth');
   assert.equal(p.dest, '_agent/shared/tools/iris-auth');

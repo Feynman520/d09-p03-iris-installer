@@ -14,6 +14,7 @@ import { renderText, localStamp } from './report.mjs';
 import { makeContext } from './context.mjs';
 import { runCommand, autoPrepare } from './commands.mjs';
 import { linkStatus } from './link.mjs';
+import { officialMode } from './official.mjs';
 import { makeGuard, checkShipped } from './integrity.mjs';
 import { treat as defaultTreat } from './treat/flow.mjs';
 import { VERSION } from './diagnose.mjs';
@@ -28,6 +29,7 @@ const LINE = '──────────────────────
 
 /** 연결된 서비스를 쓸 차례대로. 둘이면 최근에 실제 연결에 성공한 쪽 먼저(같으면 클로드). */
 export function pickServices(status) {
+  if(status?.official)return ['claude','codex'].filter(kind=>status.active===kind&&status[kind]?.state==='ready');
   const list = ['claude', 'codex'].filter((k) => usable(status?.[k]?.state));
   const t = (k) => { const n = Date.parse(status[k].lastOkAt || ''); return Number.isFinite(n) ? n : 0; };
   return list.sort((a, b) => t(b) - t(a));
@@ -140,8 +142,14 @@ export async function runSession({ ctx = null, input = process.stdin, output = p
   };
   const showReport = () => { if (diag.report) say(renderText(diag.report)); else say(summary()); };
   const linkMenu = async () => {
-    say(''); say(' [1] 클로드 연결 · 바꾸기 — IRIS 의 클로드 1년 열쇠를 Doctor 용으로 한 벌 더 둡니다(새 열쇠면 실제 확인 뒤에만 바꿉니다)');
-    say(' [2] 코덱스 로그인 · 바꾸기 — 브라우저가 열립니다. 15분 안에 승인해 주세요(끝나면 짧은 요청 1회로 확인합니다)');
+    if(officialMode(ctx.root)){
+      say(' Doctor에서 사용할 서비스를 선택하고 공식 프로그램에서 로그인하세요. 평소 대화 계정은 그대로 유지됩니다.');
+      say(' [1] 클로드 로그인');
+      say(' [2] 코덱스 로그인');
+    }else{
+      say(''); say(' [1] 클로드 연결 · 바꾸기 — IRIS 의 클로드 1년 열쇠를 Doctor 용으로 한 벌 더 둡니다(새 열쇠면 실제 확인 뒤에만 바꿉니다)');
+      say(' [2] 코덱스 로그인 · 바꾸기 — 브라우저가 열립니다. 15분 안에 승인해 주세요(끝나면 짧은 요청 1회로 확인합니다)');
+    }
     say(' [0] 뒤로');
     const a = await ask(' 번호를 누르고 Enter: ');
     if (a === '1') { const r = await cmd('link', 'claude', { now: now() }); say(r.text.trimEnd()); afterAgent(); }
@@ -186,7 +194,7 @@ export async function runSession({ ctx = null, input = process.stdin, output = p
     if (first && s && !pickServices(s).length) say(' 연결된 계정이 없습니다 — [4]에서 연결해 두면 Doctor 가 원인 찾기와 치료까지 할 수 있습니다(연결 없이도 검진은 됩니다).');
     first = false;
     say(''); say(' [1] 치료 시작'); say(' [2] 검진표 보기'); say(' [3] 검진 다시'); say(' [4] 계정 연결 · 바꾸기');
-    say(' [5] 연결 확인 — 연결된 서비스에 짧은 요청을 보냅니다(서비스마다 1회, 많아야 2회)'); say(' [0] 닫기');
+    say(officialMode(ctx.root)?' [5] 선택한 서비스의 로그인 확인':' [5] 연결 확인 — 연결된 서비스에 짧은 요청을 보냅니다(서비스마다 1회, 많아야 2회)'); say(' [0] 닫기');
     const asking = ask(' 번호를 누르고 Enter: ');
     startAutoLink(); // 물음까지 화면에 나간 뒤에 시작한다(첫 차림표에서 한 번)
     const a = await asking;

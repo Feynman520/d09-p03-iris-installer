@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { doctorPaths, ensureHome, writeAtomic, readJsonFile, isProtected, recoverCodexSwap, listCodexNext, inDoctorHome, CODEX_NEXT_RE } from './home.mjs';
+import { officialMode, selected, remember, status as officialStatus } from './official.mjs';
 import { maskName } from './report.mjs';
 import { acquireFileLock, fileLockLive, TREAT_LOCK_ABANDON_MS } from './lock.mjs';
 
@@ -30,6 +31,7 @@ const CODEX_CONFIG = [
 
 /** 카드를 읽는다(열쇠 값 포함 — 실행 쪽만 쓴다). 없거나 깨졌으면 null. staged=true 면 바꾸는 중인 후보. */
 export function readCard(root, kind, { staged = false } = {}) {
+  if(officialMode(root))return staged?null:selected(root,kind);
   const p = doctorPaths(root);
   const file = kind === 'claude' ? (staged ? p.claudeNext : p.claudeCard) : p.codexCard;
   const c = readJsonFile(file);
@@ -126,7 +128,7 @@ export async function withLinkLock(root, fn, { now = Date.now(), pid = process.p
   try {
     if (refuseIf && refuseIf()) return { busy: true };
     // 끊긴 코덱스 바꿔 끼기의 정리는 잠금을 쥔 뒤에만 한다(다른 실행이 지금 바꿔 끼는 중일 수 있다)
-    const recovered = recoverCodexSwap(root);
+    const recovered = officialMode(root)?null:recoverCodexSwap(root);
     ensureHome(root); // 정리가 끝났으면 코덱스 폴더가 없을 때 마련한다
     return await fn({ recovered });
   } finally {
@@ -282,6 +284,7 @@ export function discardCodex({ root, next = null }) {
 
 /** 실제 연결 확인의 결과를 카드에 적는다(성공한 때 · 실패한 때). */
 export function recordProbe({ root, kind, ok, now = Date.now() }) {
+  if(officialMode(root))return remember({root,kind,ok,now,write:writeAtomic});
   const p = doctorPaths(root);
   const c = readCard(root, kind);
   if (!c) return false;
@@ -307,6 +310,7 @@ export function linkSummary({ root, now = Date.now(), claudeDir = null }) {
   const s = linkStatus({ root, now });
   const linked = (st) => ['ready', 'card', 'failed', 'expired'].includes(st);
   const claudeName = () => {
+    if(s.official)return s.claude?.accountName||null;
     if (s.claude?.accountName) return s.claude.accountName;
     if (!claudeDir) return null;
     const card = readCard(root, 'claude'), key = readJsonFile(irisKeyFile(claudeDir));
@@ -315,7 +319,7 @@ export function linkSummary({ root, now = Date.now(), claudeDir = null }) {
   const iso = (v) => { const t = typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T[\d:.]{8,12}Z$/.test(v) ? Date.parse(v) : NaN; return Number.isFinite(t) && t <= now + DAY ? new Date(t).toISOString() : null; };
   const one = (c) => {
     const okAt = iso(c?.lastOkAt), failAt = iso(c?.lastFailAt);
-    let state = ['ready', 'card', 'expired', 'none', 'unreadable'].includes(c?.state) ? c.state : 'unreadable';
+    let state = ['ready', 'card', 'expired', 'none', 'unreadable','failed'].includes(c?.state) ? c.state : 'unreadable';
     if ((state === 'ready' || state === 'card') && failAt && (!okAt || failAt > okAt)) state = 'failed';
     if (state === 'ready' && !okAt) state = 'card';
     return { state, okAt, failAt };
@@ -323,13 +327,14 @@ export function linkSummary({ root, now = Date.now(), claudeDir = null }) {
   const d = s.claude?.daysLeft;
   const cl = one(s.claude), cx = one(s.codex);
   return {
-    v: 1, protected: s.protected === true,
+    v: 1, protected: s.protected === true,...(s.official?{official:true,active:s.active}:{}),
     claude: { ...cl, daysLeft: Number.isInteger(d) && d > -4000 && d < 4000 ? d : null, account: linked(cl.state) ? claudeName() : null },
     codex: { ...cx, account: linked(cx.state) ? s.codex?.accountName ?? null : null },
   };
 }
 
 export function linkStatus({ root, now = Date.now() }) {
+  if(officialMode(root))return {...officialStatus(root),protected:isProtected(root)};
   const p = doctorPaths(root);
   const out = { protected: isProtected(root) };
   const cl = readCard(root, 'claude');

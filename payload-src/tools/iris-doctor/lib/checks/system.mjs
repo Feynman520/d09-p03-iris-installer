@@ -21,6 +21,7 @@ function jwtPlan(idToken) {
 }
 
 export async function checkKeys(ctx) {
+  if(ctx.official)return [finding('keys.official','keys','공식 로그인','skipped','IRIS Gate에서 로그인 상태를 확인할 수 있습니다. 이 검사에서는 로그인 파일을 열지 않습니다.')];
   const G = 'keys', out = [], now = ctx.now();
   // 클로드 1년 열쇠
   const lk = ctx.claudeDir ? ctx.readJson(join(ctx.claudeDir, 'secrets', 'iris-cli-token.json')) : null;
@@ -157,7 +158,7 @@ export async function checkPrograms(ctx) {
     else out.push(finding(`programs.${k}`, G, KO[k], other ? 'warn' : 'bad', other ? '찾지 못했습니다(쓰지 않는 PC 라면 정상).' : '클로드 · 코덱스 프로그램을 둘 다 찾지 못했습니다.', { ...src, fix: other ? undefined : 'cli-repair' }));
   }
   if (ctx.layout === 'installed') {
-    const miss = ['claude.cmd', 'codex.cmd', 'relay-ensure.cmd'].filter((f) => !ctx.exists(join(ctx.shimsDir, f)));
+    const miss = ['claude.cmd','codex.cmd',...(ctx.official?[]:['relay-ensure.cmd'])].filter((f) => !ctx.exists(join(ctx.shimsDir, f)));
     out.push(finding('programs.shims', G, '전달 심(실행 길)', miss.length ? 'warn' : 'ok', miss.length ? `전달 심 ${miss.length}개가 없습니다(${miss.join(' · ')}).` : '있습니다.', { source: '전달 심 폴더' }));
   }
   return out;
@@ -167,6 +168,16 @@ export async function checkPrograms(ctx) {
 const originOf = (url) => { try { const u = new URL(String(url)); return `${u.protocol}//${u.host}`; } catch { return null; } };
 
 export async function checkWiring(ctx) {
+  if(ctx.official){
+    const files=['official-cli.mjs','official-gate.mjs','official-runtime.mjs','official-mode.mjs','official-records.mjs','official-sessions.mjs'];
+    const complete=ctx.faceDir&&files.every(f=>ctx.exists(join(ctx.faceDir,'daemon',f)));
+    const wrong=ctx.layout==='installed'&&['claude','codex'].some(k=>{
+      const f=join(ctx.shimsDir,k+'.cmd');
+      return ctx.exists(f)&&!ctx.readText(f)?.includes('rem IRIS Gate official');
+    });
+    return [finding('wiring.official','wiring','공식 로그인 프로그램',complete&&!wrong&&!ctx.gateBroken?'ok':'bad',
+      !complete?'IRIS Gate 프로그램 파일이 일부 없습니다.':wrong?'이전 자동전환용 실행 파일이 남아 있습니다.':ctx.gateBroken?'IRIS Gate 설정을 확인해 주세요.':'수동 계정 전환에 필요한 파일을 확인했습니다.')];
+  }
   const G = 'wiring', out = [];
   const want = `http://127.0.0.1:${ctx.relayPort}`;
   const isRelay = (v) => { const o = originOf(v); return !!o && /^(http:\/\/)(127\.0\.0\.1|localhost):/i.test(o) && o.endsWith(`:${ctx.relayPort}`); };
@@ -278,6 +289,17 @@ export async function checkUpdate(ctx) {
 // ---------------------------------------------------------------- Doctor 준비
 export async function checkDoctor(ctx) {
   const G = 'doctor', out = [];
+  if(ctx.official){
+    const file=ctx.doctorHome&&join(ctx.doctorHome,'official-accounts.json');
+    const info=file&&ctx.readJson(file)?.value;
+    const known=info?.version===1&&['claude','codex'].includes(info.active)&&info[info.active]?.lastOkAt;
+    const failed=known&&info[info.active].lastFailAt;
+    const missing=!file||!ctx.exists(file);
+    out.push(finding('doctor.official',G,'Doctor 전용 로그인',missing?'skipped':!known?'unknown':failed?'warn':'ok',
+      missing?'아직 연결하지 않았습니다. 기본 검진은 사용할 수 있습니다.':!known?'연결 기록을 확인하지 못했습니다.':failed?'마지막 로그인 확인에 실패했습니다.':'마지막 로그인 확인에 성공했습니다. 치료 직전에 다시 확인합니다.'));
+    if(known&&!/^v3 /.test(ctx.readTail(join(ctx.doctorHome,'.protected'),64)?.text||''))out.push(finding('doctor.protect',G,'Doctor 폴더의 권한','warn','이 사용자만 로그인 폴더를 열 수 있는지 확인해 주세요.'));
+    return out;
+  }
   // 준비 상태는 셋을 구별한다: 카드 없음 / 카드만 있음(실제 연결 미확인) / 실제 연결에 성공한 적 있음. 열쇠 값은 읽어도 싣지 않는다.
   const now = ctx.now();
   const src = { source: 'Doctor 계정 자리' };

@@ -348,9 +348,11 @@ test('어댑터 단계: 다리가 놓여 있어도 훅 설정은 다리가 없�
   assert.deepEqual(codexA.map((f) => path.relative(withB.root, f)), codexB.map((f) => path.relative(without.root, f)));
   for (let i = 0; i < codexA.length; i += 1) assert.equal(norm(withB, codexA[i]), norm(without, codexB[i]), `코덱스 ${path.relative(withB.root, codexA[i])} 이 달라졌다`);
 
-  // 등록된 훅의 수는 지금까지와 같다(클로드: 막는 훅 둘 · 세션 시작 둘 · 끝날 때 하나).
+  // 새 설치에서는 세션을 시작할 때 1년 열쇠를 검사하지 않는다. 나머지 보호 기능은 유지한다.
   const hooks = JSON.parse(fs.readFileSync(claudeSettings(withB.root), 'utf8')).hooks;
-  assert.deepEqual({ pre: hooks.PreToolUse.length, start: hooks.SessionStart.length, stop: hooks.Stop.length }, { pre: 2, start: 2, stop: 1 });
+  assert.deepEqual({ pre: hooks.PreToolUse.length, start: hooks.SessionStart.length, stop: hooks.Stop.length }, { pre: 2, start: 1, stop: 1 });
+  assert.doesNotMatch(JSON.stringify(hooks),/iris-auth/);
+  assert.match(JSON.stringify(hooks.SessionStart),/check_fresh/);
 
   // 다리 이름은 그 두 파일 말고는 영혼 폴더 어디에도 없다(설정 · 등록부 · 기록 파일 전부). 어댑터는 다리 파일을 건드리지도 않는다.
   for (const file of allFiles(withB.root)) {

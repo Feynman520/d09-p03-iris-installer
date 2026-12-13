@@ -245,20 +245,20 @@ const MARKER = path.join(SOUL_ROOT, 'R01-연습(Practice)', '내-자료-업그�
 // ③ⓚ 옛 코덱스 대화(2.0.54) -------------------------------------------------------------------
 const CODEX_HOME_UPG = path.join(SOUL_ROOT, '_agent', 'codex');
 const OLD_THREAD_ID = '01a00000-2049-7000-8000-0000000c0de0';
-function plantOldCodexThread() {
+function plantOldCodexThread(id = OLD_THREAD_ID, provider = 'openai') {
   const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
   const day = path.join(CODEX_HOME_UPG, 'sessions', '2026', '11', '02');
   fs.mkdirSync(day, { recursive: true });
-  const rollout = path.join(day, `rollout-2026-11-02T10-00-00-${OLD_THREAD_ID}.jsonl`);
-  const meta = { timestamp: '2026-11-02T01:00:00.000Z', type: 'session_meta', payload: { id: OLD_THREAD_ID, cwd: SOUL_ROOT, originator: 'codex_cli_rs', cli_version: '0.163.0', source: 'cli', model_provider: 'openai' } };
+  const rollout = path.join(day, `rollout-2026-11-02T10-00-00-${id}.jsonl`);
+  const meta = { timestamp: '2026-11-02T01:00:00.000Z', type: 'session_meta', payload: { id, cwd: SOUL_ROOT, originator: 'codex_cli_rs', cli_version: '0.163.0', source: 'cli', model_provider: provider } };
   const rest = '{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"업그레이드 전 대화"}]}}\n';
   fs.writeFileSync(rollout, `${JSON.stringify(meta)}\n${rest}`, 'utf8');
   const db = new DatabaseSync(path.join(CODEX_HOME_UPG, 'state_5.sqlite'));
   try {
     db.exec('CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL, created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL DEFAULT \'cli\', model_provider TEXT NOT NULL, cwd TEXT NOT NULL DEFAULT \'\', title TEXT NOT NULL DEFAULT \'\')');
-    db.prepare('INSERT OR REPLACE INTO threads (id, rollout_path, model_provider, cwd) VALUES (?, ?, ?, ?)').run(OLD_THREAD_ID, rollout, 'openai', SOUL_ROOT);
+    db.prepare('INSERT OR REPLACE INTO threads (id, rollout_path, model_provider, cwd) VALUES (?, ?, ?, ?)').run(id, rollout, provider, SOUL_ROOT);
   } finally { db.close(); }
-  return { rollout, rest };
+  return { id, provider, rollout, rest, before: fs.readFileSync(rollout) };
 }
 function findFile(dir, name, depth = 0) {
   let ents; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return null; }
@@ -268,6 +268,44 @@ function findFile(dir, name, depth = 0) {
     if (e.isDirectory() && depth < 4 && e.name !== 'node_modules' && !e.name.endsWith('.prev')) { const r = findFile(p, name, depth + 1); if (r) return r; }
   }
   return null;
+}
+// 실제 설치된 창의 준비 절차에 가짜 로그인 결과를 주고 두 종류의 원본을 모두 확인한다.
+async function judgeManualCodexThreads(openai, relay) {
+  const dir = path.join(SOUL_ROOT, '_agent', 'shared', 'tools', 'face', 'daemon');
+  const load = name => import(pathToFileURL(path.join(dir, name + '.mjs')).href);
+  const { OfficialSessions } = await load('official-sessions');
+  const { threadProvider } = await load('codexcompat');
+  const { CODEX_OPTIONS } = await load('official-cli');
+  const ticket = 2;
+  let record, copies = 0, saves = 0;
+  const gate = { verify: async () => ticket, ticket: () => ticket, view: () => ({ codex: { actual: 'test' } }) };
+  const sm = { codexHome: CODEX_HOME_UPG, live: new Map(), hooks: {}, get: id => record?.id === id ? record : null, save: () => { saves++; } };
+  const sessions = new OfficialSessions({ gate, sm, env: () => ({}), copy: async () => {
+    copies++;
+    return { sessionId: '01a00000-2049-7000-8000-0000000c0de2', recordPath: 'synthetic-copy' };
+  } });
+  const card = p => ({ id: 'one', agent: 'codex', sessionId: p.id, recordPath: p.rollout, cwd: SOUL_ROOT });
+  record = card(openai);
+  const ready = await sessions.prepare('codex', record);
+  check('③ⓚ 공식 연결로 만든 코덱스 대화는 원래 번호로 이어진다',
+    ready === ticket && record.sessionId === openai.id && !copies && !saves &&
+    CODEX_OPTIONS.includes('model_provider=openai') && CODEX_OPTIONS.includes('forced_login_method=chatgpt'));
+  record = card(relay);
+  let prompt;
+  try { await sessions.prepare('codex', record); } catch (e) { prompt = e; }
+  check('③ⓚ 예전 중계기를 쓴 대화는 사본을 만들기 전에 사용자에게 묻는다',
+    prompt?.code === 'GATE_COPY' && prompt.sourceId === relay.id && prompt.revision === ticket &&
+    record.sessionId === relay.id && !copies && !saves);
+  await sessions.prepare('codex', record, { confirmCopy: true, sourceId: relay.id, revision: ticket });
+  check('③ⓚ 동의한 경우에만 같은 창에서 사본을 한 번 연결한다',
+    record.id === 'one' && record.sessionId !== relay.id && record.originalConversation?.sessionId === relay.id &&
+    record.originalConversation?.recordPath === relay.rollout && copies === 1 && saves === 1);
+  for (const p of [openai, relay]) {
+    const th = threadProvider(CODEX_HOME_UPG, p.id);
+    check('③ⓚ 원본 파일과 대화 목록에 기존 연결이 보존된다 (' + p.provider + ')',
+      th.inDb && th.provider === p.provider && th.fileProvider === p.provider &&
+      th.rollout === p.rollout && fs.readFileSync(p.rollout).equals(p.before));
+  }
 }
 async function judgeOldCodexThread(planted) {
   const mod = findFile(path.join(SOUL_ROOT, '_agent', 'shared', 'tools', 'face'), 'codexcompat.mjs');
@@ -607,6 +645,7 @@ async function main() {
     // ③ⓚ 기준점(2.0.54, 2026-11-04 다른 선생님 신고 "업데이트 뒤 옛 코덱스 대화 재개 실패"): 업데이트 **전** 대화를 심는다 —
     // 연결 이름 'openai'(설치 패키지 2.0.49 이전의 코덱스 기본)로 만든 대화 기록 + 목록 DB 한 줄. 모델 호출 0.
     const oldThread = plantOldCodexThread();
+    const relayThread = plantOldCodexThread('01a00000-2049-7000-8000-0000000c0de1', 'iris');
     // ③ⓛ 기준점(2.0.64, 2026-11-13 "IRIS Cowork = 선택, 설치 패키지에서 뺀다"): 옛 판이 깔아 둔(또는 사용자가 설정에서 깐) 선택 모듈은
     // 새 판이 잠금표에 싣지 않아도 그대로여야 한다 — 로그인·열쇠(state)를 흉내 낸 파일을 심고, 모듈 폴더 전체의 지문을 떠 둔다.
     // 빈손 통과를 막는 두 장치: ⓐ 옛 판 잠금표가 모듈을 동봉했다면 그 모듈이 실제로 깔려 있어야 하고(안 깔렸으면 지킬 것이 없어 ③ⓛ이
@@ -724,13 +763,32 @@ async function main() {
       modProblems.length ? modProblems.join(' / ') : modNames.map((n) => `${n}(파일 ${Object.keys(modulesPlanted[n]).length}개${bundledMods.has(n) ? ', 새 판이 동봉' : ''}${n === GATE_MODULE ? ', 시험 모듈' : ''})`).join(', '));
 
     // ③ⓔ 실행 파일 문법 -- 옛 판이 남긴 파일과 새 파일이 섞여도 "켜지는가"
-    const manage = path.join(SOUL_ROOT, '_agent', 'shared', 'tools', 'teamclaude', 'teamclaude-manage.ps1');
-    const ps = fs.existsSync(manage) ? psParses(manage) : { ok: false, detail: '파일 없음' };
-    check('③ⓔ teamclaude-manage.ps1 이 있고 PowerShell 로 파싱된다', ps.ok, ps.detail);
+    const manual=nextLock?.package?.gateMode==='official';
+    if(manual){
+      const base=path.join(SOUL_ROOT,'_agent');
+      const gate=path.join(base,'setup','iris-gate-mode.json');
+      check('③ⓔ 사용자가 직접 계정을 선택한다',fs.existsSync(gate)&&readJson(gate).mode==='official');
+      const dir=path.join(base,'shared','shims');
+      const safe=['claude','codex'].every(name=>{
+        const file=path.join(dir,name+'.cmd');
+        if(!fs.existsSync(file))return name==='claude'&&!fs.existsSync(path.join(base,'shared','tools','claude','claude.cmd'));
+        const text=fs.readFileSync(file,'utf8');
+        return text.includes('rem IRIS Gate official')&&!/3456|relay-ensure/.test(text);
+      });
+      const startup=path.join(dir,'relay-autostart.vbs');
+      check('③ⓔ 프로그램을 실행하거나 윈도우에 로그인해도 기존 중계기를 켜지 않는다',safe&&(!fs.existsSync(startup)||/WScript[.]Quit 0/.test(fs.readFileSync(startup,'utf8'))));
+      check('③ⓔ 새 설치기에 자동전환 부품과 1년짜리 로그인 도구가 없다',['teamclaude','manage','dash','iris-auth'].every(k=>!nextLock.parts[k]));
+    }else{
+      const manage = path.join(SOUL_ROOT, '_agent', 'shared', 'tools', 'teamclaude', 'teamclaude-manage.ps1');
+      const ps = fs.existsSync(manage) ? psParses(manage) : { ok: false, detail: '파일 없음' };
+      check('③ⓔ teamclaude-manage.ps1 이 있고 PowerShell 로 파싱된다', ps.ok, ps.detail);
+    }
     const entries = [
       ['face', path.join(SOUL_ROOT, '_agent', 'shared', 'tools', 'face', 'launch.mjs')],
-      ['dash', path.join(SOUL_ROOT, '_agent', 'shared', 'tools', 'teamclaude-dash', 'server.mjs')],
-      ['teamclaude', path.join(SOUL_ROOT, '_agent', 'shared', 'tools', 'teamclaude', 'node_modules', '@karpeleslab', 'teamclaude', 'src', 'index.js')],
+      ...(manual?['official-mode','official-cli','official-tool','official-gate','official-runtime','official-records','official-sessions'].map(k=>[k,path.join(SOUL_ROOT,'_agent','shared','tools','face','daemon',k+'.mjs')]):[
+        ['dash', path.join(SOUL_ROOT, '_agent', 'shared', 'tools', 'teamclaude-dash', 'server.mjs')],
+        ['teamclaude', path.join(SOUL_ROOT, '_agent', 'shared', 'tools', 'teamclaude', 'node_modules', '@karpeleslab', 'teamclaude', 'src', 'index.js')],
+      ]),
       ['updater', path.join(SOUL_ROOT, '_agent', 'shared', 'tools', 'updater', 'apply.mjs')],
       // IRIS Doctor(2.0.66): 실행 입구와 검진 일꾼(따로 뜨는 자식). 새 판 잠금표에 그 부품이 있을 때만(옛 판끼리의 쌍을 다시 잴 때는 없다).
       ...(nextLock?.parts?.['iris-doctor'] ? [
@@ -826,7 +884,8 @@ async function main() {
       check('③ⓜ 업데이트가 Doctor 의 집(_agent\\doctor)을 만들지 않았다', !fs.existsSync(path.join(SOUL_ROOT, '_agent', 'doctor')));
       let serverLog = serverOut;
       try { serverLog += fs.readFileSync(path.join(STATE_DIR, 'IRIS-Installer', 'server.log'), 'utf8'); } catch { /* 콘솔 출력만으로 본다 */ }
-      check('③ⓜ 연습 실행에서는 Doctor 계정 준비를 부르지 않았다고 기록했다', /doctor prepare \(update\): not called \((rehearsal|offline)\)/.test(serverLog),
+      const unused=manual?/doctor prepare \(update\): not called \(official-login\)/:/doctor prepare \(update\): not called \((rehearsal|offline)\)/;
+      check('③ⓜ 연습 실행에서는 Doctor 계정 준비를 부르지 않았다고 기록했다', unused.test(serverLog),
         (serverLog.match(/doctor prepare[^\r\n]*/) ?? ['기록 줄이 없다'])[0].slice(0, 120));
     }
 
@@ -855,9 +914,9 @@ async function main() {
     check('③ⓖ 사용자 자료 표식 파일이 그대로다', fs.existsSync(MARKER) && fs.readFileSync(MARKER, 'utf8') === markerBefore);
 
     // ③ⓚ 업데이트 전 대화가 업데이트 뒤에도 재개된다(2.0.54) ---------------------------------
-    // 새 판이 깐 IRIS 창의 재개 호환 모듈을 그대로 불러, 심은 옛 대화를 재개 직전처럼 맞춘 뒤
-    // "목록 DB·기록 파일의 연결 이름 = 지금 코덱스 설정의 연결 이름"(= 코덱스의 재개 검사 통과 조건, 2026-11-04 실측)인지 본다.
-    await judgeOldCodexThread(oldThread);
+    // 수동 연결은 원본을 보존한다. 기존 자동 연결을 시험할 때만 옛 호환 절차를 사용한다.
+    if (manual) await judgeManualCodexThreads(oldThread, relayThread);
+    else await judgeOldCodexThread(oldThread);
 
     // 결과 -----------------------------------------------------------------------
     const failed = results.filter((r) => !r.ok);

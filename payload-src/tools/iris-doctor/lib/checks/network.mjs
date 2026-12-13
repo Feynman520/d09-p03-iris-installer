@@ -14,7 +14,7 @@ export async function checkNetwork(ctx) {
   if (ctx.offline) return [finding('network.all', G, '바깥 연결', 'skipped', '통신 없이 도는 방식이라 보지 않았습니다.', { skipped: '--offline', source: '없음' })];
   const out = [];
   const results = await Promise.all(TARGETS.map(async ([id, name, urls]) => {
-    const rs = await Promise.all(urls.map((u) => ctx.httpProbe(u)));
+    const rs = await Promise.all(urls.filter(u=>!ctx.official||!u.includes('api.anthropic.com')).map((u) => ctx.httpProbe(u)));
     return { id, name, ok: rs.some((r) => r.ok), kinds: [...new Set(rs.filter((r) => !r.ok).map((r) => r.kind))] };
   }));
   const reached = results.filter((r) => r.ok).length;

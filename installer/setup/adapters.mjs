@@ -29,6 +29,7 @@ import {
   claudeSettingsPath, claudeConfigJsonPath, codexConfigTomlPath,
 } from '../lib/firstrun.mjs';
 import { CODEX_PROVIDER_ID, CODEX_PROVIDER_LINES } from '../lib/shims.mjs';
+import { usesOfficial } from '../lib/official-gate.mjs';
 
 export const id = 'adapters';
 
@@ -1071,6 +1072,8 @@ function writeClaudeSettings(ctx, { fs, root, recorded, note, log }) {
   const perms = seedClaudePermissions(root);
   const file = claudeSettingsPath(root);
   const groups = claudeHookGroups(root, { authDir: toolDir(ctx, 'iris-auth') });
+  const official=usesOfficial(ctx);
+  if(official)groups.SessionStart=groups.SessionStart.filter(g=>!g.hooks.some(h=>h.statusMessage==='로그인 열쇠 만료 확인'));
   recorded.claude.hooks = Object.entries(groups).flatMap(([event, entries]) => entries.map((e) => `${event}:${e.matcher ?? '*'}`));
 
   const superEnv = lockField(ctx, 'superpowers', 'env') ?? { SUPERPOWERS_DISABLE_TELEMETRY: '1' };
@@ -1105,6 +1108,20 @@ function writeClaudeSettings(ctx, { fs, root, recorded, note, log }) {
     // (신선도 훅은 목록이 없어도 전체 일치로만 보므로, 코덱스 쪽에서는 지금 꼴과 같을 때 말고는 건드리지 않는다).
     const freshScript = normPath(checkFreshPath(root));
     const noticeScript = path.join(toolDir(ctx, 'iris-auth') ?? authToolDir(root), 'status.mjs');
+    if(official && Array.isArray(data.hooks?.SessionStart)){
+      const known=new Set([authNoticeHookCommand(nodeExePath(root),noticeScript),...historicalAuthNoticeCommands(nodeExePath(root),noticeScript)]);
+      const kept=[];
+      for(const g of data.hooks.SessionStart){
+        if(!Array.isArray(g?.hooks)){kept.push(g);continue;}
+        const hooks=g.hooks.filter(h=>!known.has(h?.command));
+        if(hooks.length===g.hooks.length)kept.push(g);
+        else {
+          added.push('hooks.SessionStart.official');
+          if(hooks.length)kept.push({...g,hooks});
+        }
+      }
+      data.hooks.SessionStart=kept;
+    }
     mergeHooks(data, groups, added, 'hooks.', root, {
       knownCommands: (w) => {
         const script = normPath(hookScriptPath(w));
@@ -1425,7 +1442,7 @@ function writeCodexConfig(ctx, specs, { fs, root, log }) {
   }
   // 2.0.49(2026-10-27): 코덱스는 중계기를 주소 직접 지정으로 거친다(웹소켓 끔) — 사연은 lib/shims.mjs CODEX_PROVIDER_*.
   // 사용자가 이미 다른 provider 를 골라 두었으면 건드리지 않는다(검사 13 이 알려 준다).
-  if (!hasTopKey(text, 'model_provider')) {
+  if (!usesOfficial(ctx) && !hasTopKey(text, 'model_provider')) {
     topLines.push(`model_provider = ${tomlString(CODEX_PROVIDER_ID)}`);
     added.push('model_provider');
   }
@@ -1447,7 +1464,7 @@ function writeCodexConfig(ctx, specs, { fs, root, log }) {
   }
 
   // ── [model_providers.iris] — 중계기 주소 + 웹소켓 끔. 표가 이미 있으면 그대로 둔다.
-  if (!hasTable(text, `model_providers.${CODEX_PROVIDER_ID}`)) {
+  if (!usesOfficial(ctx) && !hasTable(text, `model_providers.${CODEX_PROVIDER_ID}`)) {
     text = `${endWithBlankLine(text)}[model_providers.${CODEX_PROVIDER_ID}]\n${CODEX_PROVIDER_LINES.join('\n')}\n`;
     added.push(`model_providers.${CODEX_PROVIDER_ID}`);
   }

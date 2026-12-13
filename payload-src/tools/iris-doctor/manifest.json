@@ -1,6 +1,6 @@
 {
   "name": "iris-doctor",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "files": [
     {
       "path": "IRIS Doctor.cmd",
@@ -24,8 +24,8 @@
     },
     {
       "path": "lib/checks/network.mjs",
-      "sha256": "dfacadd15cb0684ac247b02766b818efafcbc9a4f48ff7a6c6c35807df9179e5",
-      "size": 3813
+      "sha256": "098de088137dc33b2bc477bcd8c54c3a0e05652ffc8a38a34b28675dcfc7b6c7",
+      "size": 3872
     },
     {
       "path": "lib/checks/relay.mjs",
@@ -34,23 +34,23 @@
     },
     {
       "path": "lib/checks/system.mjs",
-      "sha256": "2a388c69604bacc97be97986a69a5650f791f35b781da6bdb2716b98f06296a8",
-      "size": 30665
+      "sha256": "b65bc20751fcfced4cecd578d6cbd3342577074d7179a4b092a77be8144a9ed4",
+      "size": 32801
     },
     {
       "path": "lib/commands.mjs",
-      "sha256": "f5a279e15b55602fe25448bdccf047c1907b2c9a880430326d319c7f6ea1f50a",
-      "size": 18036
+      "sha256": "05a7aa49bf4917bf3e2e89ce723abad0927d6415628e05c473e1e840bde2f0e9",
+      "size": 19951
     },
     {
       "path": "lib/connect.mjs",
-      "sha256": "455949be557630708a01c389c77d8f762d14574af398503fc76135d355636ebc",
-      "size": 19283
+      "sha256": "25b9b821c3297562d3750e33b8b2f4116b198b5413459a03424994f96c46cf05",
+      "size": 20742
     },
     {
       "path": "lib/context.mjs",
-      "sha256": "e1063d4aa7a980fa85f09ff08c81095a3ff0de74f33c51cf1fc6b50a7bb59d3c",
-      "size": 14103
+      "sha256": "3fbb30f5767b96059a7b61b041fd301c4ab57379ad35db8679b4395064564e58",
+      "size": 14489
     },
     {
       "path": "lib/deadline.mjs",
@@ -59,13 +59,13 @@
     },
     {
       "path": "lib/diagnose.mjs",
-      "sha256": "9f03cb7b203749b15d21cc068f21f847820efa27af11de119aad92015c6d8560",
-      "size": 4153
+      "sha256": "68df39150fb584772acc68a1899c1af528fe6de9492322196bca000340412d95",
+      "size": 4477
     },
     {
       "path": "lib/home.mjs",
-      "sha256": "f692f43478a84ce44e14dda7534cb821e10fd1f005e6cb217a35b6d7919c76bd",
-      "size": 13329
+      "sha256": "4d68fcfa5d713f4bac480357180085bb67494d457b3a3c392a0feb4797177a2d",
+      "size": 13544
     },
     {
       "path": "lib/integrity.mjs",
@@ -79,18 +79,23 @@
     },
     {
       "path": "lib/launch.mjs",
-      "sha256": "97cbcb571c2bd11cac936b2a1abb4f29b622255ed973eb8559493a6a042c69da",
-      "size": 25707
+      "sha256": "b0e07ae40c24d2aa4f897646ab34731aadcfb6a88f08bb5d3e128d12b1f8b4b6",
+      "size": 27055
     },
     {
       "path": "lib/link.mjs",
-      "sha256": "83a582f6a8d55819962f463718219d6deeedb1305e5dede7cbcae71400636a16",
-      "size": 27188
+      "sha256": "5727498046cb58d74e4883326f223e37f33d570095fcaf80e0bff29f15803a45",
+      "size": 27648
     },
     {
       "path": "lib/lock.mjs",
       "sha256": "f1c0ddb37483499ec0478013905a44c56dea163cbd42cf5a5525a23e25b1806e",
       "size": 4410
+    },
+    {
+      "path": "lib/official.mjs",
+      "sha256": "0a3aeec1db91aba517561bf3dc7777d5e71dce25b2beb74c67799b2d80233896",
+      "size": 4914
     },
     {
       "path": "lib/open.mjs",
@@ -109,8 +114,8 @@
     },
     {
       "path": "lib/session.mjs",
-      "sha256": "640759ca20352818bb5bbd89e67abaf6fe268dc562aa3a92a845f49f53f11804",
-      "size": 17663
+      "sha256": "f6478ad86f7c2e93a11597d9fccc64a440960d20760ea031e9dec2869da9e716",
+      "size": 18187
     },
     {
       "path": "lib/start-check.ps1",
@@ -144,8 +149,8 @@
     },
     {
       "path": "lib/treat/prescriptions.mjs",
-      "sha256": "8f4a8a2a02952ba933db8b33853188c5c90f20f4e0c6920d457ff124e400063b",
-      "size": 16780
+      "sha256": "0f547a497208dca8d27cb86d61ae7b2bcbbc28db19b0664f64e59d2f3620b65d",
+      "size": 16894
     },
     {
       "path": "lib/treat/record.mjs",

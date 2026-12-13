@@ -217,6 +217,7 @@ test('venv: venv 가 없으면 만들고, 설치·검증 명령을 정확한 인
     assert.equal(c.opts.env.PYTHONUTF8, '1');
     assert.equal(c.opts.env.PYTHONIOENCODING, 'utf-8');
     assert.equal(c.opts.env.UV_OFFLINE, '1');
+    assert.equal(c.opts.env.UV_NO_CACHE, '1', 'PC에 남은 불완전한 패키지 대신 동봉된 파일만 쓴다');
     assert.equal(c.opts.env.FAKE_ENV, '1', 'ctx.env 의 다른 값도 이어져야 한다');
   }
 });

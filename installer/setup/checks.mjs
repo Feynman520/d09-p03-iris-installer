@@ -20,6 +20,8 @@ import nodePath from 'node:path';
 import { spawn as nodeSpawn } from 'node:child_process';
 import { StageError } from '../lib/errors.mjs';
 import { readUserEnv } from '../lib/userpath.mjs';
+import { usesOfficial, installedMode } from '../lib/official-gate.mjs';
+import { shimsDir,agentShim } from '../lib/shims.mjs';
 import { CODEX_STALE_PROXY_KEYS, CODEX_PROVIDER_ID, CODEX_RELAY_BASE_URL } from '../lib/shims.mjs';
 import { SETUP_STAGE_IDS, receiptPath } from '../lib/receipt.mjs';
 import { writeHandoff, copyInstallerProgram } from './handoff.mjs';
@@ -91,7 +93,7 @@ export const HOOK_FILES = Object.freeze([
   { rel: ['_agent', 'claude', 'scripts', 'guard-iris-path.py'], kind: 'py' },
   { rel: ['_ontology', 'check_fresh.py'], kind: 'py' },
   // 세션 시작 때 동봉 node 로 부른다(adapters.mjs claudeHookGroups). 실행하지 않고 문법만 본다(`node --check`).
-  { rel: ['_agent', 'shared', 'tools', 'iris-auth', 'status.mjs'], kind: 'mjs' },
+  { rel: ['_agent', 'shared', 'tools', 'iris-auth', 'status.mjs'], kind: 'mjs', legacyOnly:true },
 ]);
 
 // ---------------------------------------------------------------------------
@@ -456,7 +458,10 @@ export async function checkHooks(ctx) {
   const python = resolveExe(ctx, 'python').path;
   const node = resolveExe(ctx, 'node').path;
   const results = [];
-  for (const spec of HOOK_FILES) {
+  const files=usesOfficial(ctx)
+    ? [...HOOK_FILES.filter(s=>!s.legacyOnly),{rel:['_agent','shared','tools','face','daemon','official-tool.mjs'],kind:'mjs'}]
+    : HOOK_FILES;
+  for (const spec of files) {
     const file = path.join(root, ...spec.rel);
     const name = spec.rel[spec.rel.length - 1];
     if (!exists(fs, file)) {
@@ -924,6 +929,29 @@ function accountsByProvider(status) {
   return out;
 }
 
+export function checkOfficial(ctx,agent){
+  const fs=fsOf(ctx), root=ctx.root;
+  const codex=agent==='codex',id=codex?'relayCodex':'relay',no=codex?13:12;
+  const label=(codex?'코덱스':'클로드')+' 공식 로그인 설정';
+  const errors=[];
+  if(installedMode(root,fs)!=='official')errors.push('IRIS Gate 설정을 확인해 주세요.');
+  if(ctx.receipt?.env?.ANTHROPIC_BASE_URL||ctx.receipt?.env?.TEAMCLAUDE_CONFIG||ctx.receipt?.env?.teamclaudeConfig)errors.push('이전 연결 설정이 남아 있습니다.');
+  const folder=nodePath.join(root,'_agent','shared','tools');
+  const shim=nodePath.join(shimsDir(root),agent+'.cmd');
+  const cli=nodePath.join(folder,agent,agent+'.cmd');
+  for(const name of ['official-gate','official-cli','official-mode','official-runtime','official-sessions','official-records','official-tool']){
+    if(!fs.existsSync(nodePath.join(folder,'face','daemon',name+'.mjs')))errors.push('IRIS 창의 계정 관리 파일을 확인해 주세요. '+name);
+  }
+  const pending=!codex&&!fs.existsSync(cli);
+  if(!pending && !fs.existsSync(cli))errors.push('공식 프로그램 실행 파일이 없습니다.');
+  if(!pending||fs.existsSync(shim)){
+    let actual='';
+    try{actual=fs.readFileSync(shim,'utf8');}catch{}
+    if(actual!==agentShim(agent,{official:true}))errors.push('명령 실행 설정을 확인해 주세요.');
+  }
+  const status=errors.length?'fail':pending?'pending':'pass';
+  return item(id,no,label,status,errors.join(' ')||(pending?'클로드 프로그램을 받으면 다시 확인합니다.':'공식 프로그램으로 로그인하도록 설정했습니다.'),{official:true});
+}
 export async function checkRelayRoute(ctx, {
   // IRIS_INSTALLER_OFFLINE=1(연습·검사 실행)에서는 127.0.0.1:3456 도 두드리지 않는다 — 이 개발 PC 처럼 진짜
   // 중계기가 살아 있으면 연습용 루트의 검사가 남의 중계기를 재고 CA 를 만들라 해서 '실패'로 굴렀다(2.0.31,
@@ -934,6 +962,7 @@ export async function checkRelayRoute(ctx, {
   timeoutMs = 4000,
   probeTimeoutMs = 25000,
 } = {}) {
+  if(usesOfficial(ctx))return checkOfficial(ctx,'claude');
   const fs = fsOf(ctx);
   const root = ctx.root;
   const problems = [];
@@ -1095,6 +1124,7 @@ export async function checkRelayCodex(ctx, {
   const root = ctx.root;
   const problems = [];
   const notes = [];
+  if(usesOfficial(ctx))return checkOfficial(ctx,'codex');
   // 구독 선택값은 UI·server 가 'chatgpt' 로 넘긴다(install.mjs activeAgents 도 'chatgpt'); 'codex' 도 받아 둔다.
   const wantsCodex = Array.isArray(ctx.choice?.subscriptions)
     ? ctx.choice.subscriptions.some((s) => s === 'codex' || s === 'chatgpt') : false;

@@ -1379,10 +1379,10 @@ function renderOnlineRows(on) {
   const relay = o.relay || {};
   rows.push([
     relay.state === 'done' ? 'done' : relay.state === 'failed' ? 'failed' : relay.state === 'running' ? 'running' : 'pending',
-    '계정 연결 확인',
+    o.official?'공식 로그인 확인':'계정 연결 확인',
     relay.state === 'done' ? ('연결된 계정 ' + (Array.isArray(relay.accounts) ? relay.accounts.length : relay.accounts || 0) + '개') :
       relay.state === 'failed' ? (relay.message || '아직 연결되지 않았습니다') :
-        relay.state === 'running' ? '중계기를 띄우는 중' : '로그인이 끝나면 합니다',
+        relay.state === 'running' ? (o.official?'공식 프로그램에서 계정을 확인하는 중':'중계기를 띄우는 중') : '로그인이 끝나면 합니다',
   ]);
   // ⑦ 뒤 다시 잰 검사 12·13(중계기 경유) — 2026-09-19: 코덱스만 쓰는 PC 에서 CA 번들이 끝내 안 만들어지던 자리.
   const recheck = o.recheck && Array.isArray(o.recheck.items) ? o.recheck.items : [];
@@ -1417,7 +1417,8 @@ function renderOnlineRows(on) {
   $('btn-report-online').hidden = !(relayFailed || !!o.error || (o.net && o.net.ok === false) || (c.state === 'failed' && !c.optional) || loginFailed);
   if (relayFailed && !relayNoteShown) {
     relayNoteShown = true;
-    note('online-note', '<b>계정 연결(중계기)</b>에서 멈췄습니다.<br>' + esc(relay.message || '중계기를 시작하지 못했습니다.') +
+    if(o.official)note('online-note',esc(relay.message||'공식 프로그램에서 로그인을 다시 확인해 주세요.'),'bad');
+    else note('online-note', '<b>계정 연결(중계기)</b>에서 멈췄습니다.<br>' + esc(relay.message || '중계기를 시작하지 못했습니다.') +
       '<br>로그인은 그대로 살아 있습니다 — 「계정 연결 다시 시도」를 누르면 중계기만 다시 띄웁니다.' +
       (relay.detail ? '<details><summary>자세한 원인 보기</summary><pre>' + esc(relay.detail) + '</pre></details>' : ''), 'bad');
   }
@@ -1709,7 +1710,7 @@ $('btn-online-retry').onclick = () => { note('online-note', ''); startOnline(); 
 $('btn-relay-retry').onclick = async () => {
   $('btn-relay-retry').disabled = true;
   relayNoteShown = false;
-  note('online-note', '중계기를 다시 띄웁니다…');
+  note('online-note', '계정 연결을 다시 확인합니다…');
   try { await api('/api/online/relay', {}); } catch { /* 폴링이 상태를 다시 본다 */ }
   $('btn-relay-retry').disabled = false;
   watchOnline();
@@ -1776,6 +1777,11 @@ async function loadReport() {
     (rep.markdown ? '<details><summary>설치 기록 전문 보기' + (rep.markdownPath ? ' (' + esc(rep.markdownPath) + ')' : '') + '</summary><pre>' + esc(rep.markdown) + '</pre></details>' : '');
 
   // 2.0.66: 1년 열쇠 — 완료 보고의 한 줄과 그 아래 카드(#longkey-done). 받지 않아도 이 화면은 "설치를 마쳤습니다" 그대로다.
+  if(handoff.gateMode==='official'){
+    longKeyReport=null;
+    renderLongKey(null);
+    return;
+  }
   longKeyReport = { hk: handoff.claudeLongKey || null, subs: handoff.subscriptions || chosenSubs || [] };
   renderLongKey(longKeyLast);
   refreshLongKey();

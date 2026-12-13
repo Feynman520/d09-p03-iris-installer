@@ -36,6 +36,7 @@ export const PRESCRIPTIONS = [
     // 출처: 설치 패키지의 relay-ensure.mjs(심 폴더)가 하는 일 — 포트가 답하지 않으면 관리 스크립트(teamclaude-manage.ps1 start)로 중계기를 띄운다. 이미 켜져 있으면 아무것도 하지 않는다(중복 실행 없음).
     id: 'relay-start', title: '꺼진 중계기 켜기', goals: ['relay.listening'], changes: '파일을 바꾸지 않습니다(중계기 프로그램을 켭니다).', impact: '열려 있는 대화를 끊지 않습니다.',
     async applies({ report, ctx, probe = portOpen }) {
+      if(ctx.official)return {ok:false,why:'공식 로그인 방식은 중계기를 사용하지 않습니다.'};
       const f = finding(report, 'relay.listening');
       if (!f || f.state !== 'bad') return { ok: false, why: '검진에서 중계기가 꺼져 있다고 나오지 않았습니다' };
       if (ctx.layout !== 'installed' || !ctx.toolsDir || !ctx.shimsDir) return { ok: false, why: '설치본이 아닙니다(이 PC 에서는 중계기를 켜는 정해진 절차가 없습니다)' };

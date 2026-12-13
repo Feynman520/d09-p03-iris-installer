@@ -110,8 +110,9 @@ test('T1 자리 약속: 시작 파일은 옆 폴더의 동봉 node 를 쓰고(..
 test('T1 자리 약속(개발 PC 에서만): IRIS 창이 Doctor 를 찾는 자리가 잠금표의 자리와 같다', (t) => {
   const siblings = (() => { try { return fs.readdirSync(path.dirname(REPO)); } catch { return []; } })();
   const faceDir = siblings.find((n) => /^P01-/.test(n) && fs.existsSync(path.join(path.dirname(REPO), n, 'daemon', 'paths.mjs')));
-  if (!faceDir) return t.skip('IRIS 창 저장소가 옆에 없다(다른 PC · 작업 사본)');
-  const text = fs.readFileSync(path.join(path.dirname(REPO), faceDir, 'daemon', 'paths.mjs'), 'utf8');
+  const source=process.env.IRIS_FACE_SOURCE || (faceDir && path.join(path.dirname(REPO),faceDir));
+  if (!source) return skipOrFail(t,'IRIS 창 저장소가 옆에 없다(다른 PC · 작업 사본)');
+  const text = fs.readFileSync(path.join(source, 'daemon', 'paths.mjs'), 'utf8');
   // 창은 「공유 도구 폴더 + iris-doctor」 를 본다 — 그 둘을 이으면 잠금표의 자리가 된다
   const tools = /toolsDir\s*=\s*\(\)\s*=>\s*path\.join\(soulRoot\(\),\s*((?:'[^']+',?\s*)+)\)/.exec(text);
   assert.ok(tools, '창 daemon\\paths.mjs 의 도구 폴더 정의를 찾지 못했다');

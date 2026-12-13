@@ -31,6 +31,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { installedMode, officialLoginStep, verifyOfficialLogins } from './official-gate.mjs';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { run } from '../../lib/run.mjs';
@@ -525,7 +526,7 @@ export async function installClaude({
     if (!probe.ok) throw new Error(`--version did not report ${version} (${probe.out})`);
 
     fsImpl.writeFileSync(cmdPath, claudeForwarderText(version, binName), 'ascii');
-    const shims = writeShimsFn(root, ALL_AGENTS);
+    const shims = writeShimsFn(root, ALL_AGENTS, {official:installedMode(root)==='official'});
 
     const seconds = Math.round((Date.now() - started) / 100) / 10;
     log(`claude source=claude.ai version=${version} bytes=${got.bytes} seconds=${seconds}`);
@@ -568,7 +569,7 @@ export async function installClaude({
     const probe = await probeVersion(cmdPath, fb.version);
     if (!probe.ok) throw new Error(`--version did not report ${fb.version} (${probe.out})`);
 
-    const shims = writeShimsFn(root, ALL_AGENTS);
+    const shims = writeShimsFn(root, ALL_AGENTS, {official:installedMode(root)==='official'});
     log(`claude source=npm version=${fb.version}`);
     recordClaude(root, {
       state: 'installed', version: fb.version, source: 'npm',
@@ -845,6 +846,7 @@ export async function startLogin({
   log = () => {},
 } = {}) {
   const deps = { readReceiptFn, writeReceiptFn };
+  if(installedMode(root)==='official')return officialLoginStep({provider:provider==='chatgpt'?'codex':provider,root,start:true,retry,save:patch=>setLoginRecord(root,provider,patch,deps)});
   const configPath = teamclaudeConfigPath ?? resolveConfigPathFn({ root });
   const accounts = await countAccountsFn({ teamclaudeConfigPath: configPath, provider });
 
@@ -911,6 +913,7 @@ export async function loginStatus({
   log = () => {},
 } = {}) {
   const deps = { readReceiptFn, writeReceiptFn };
+  if(installedMode(root)==='official')return officialLoginStep({provider:provider==='chatgpt'?'codex':provider,root,save:patch=>setLoginRecord(root,provider,patch,deps)});
   const rec = loginRecord(root, provider, readReceiptFn) ?? {};
   const configPath = teamclaudeConfigPath ?? resolveConfigPathFn({ root });
   const cli = cliLoginStatusFn({ provider, root });
@@ -1160,6 +1163,7 @@ export function relayHealth(port = RELAY_PORT, {
  */
 export async function startRelay({
   root, nodeDir, teamclaudeConfigPath, port = RELAY_PORT,
+  providers,
   ensureProxyFn = ensureProxy,
   healthFn = relayHealth,
   countAccountsFn = countProviderAccounts,
@@ -1170,6 +1174,11 @@ export async function startRelay({
   log = () => {},
 } = {}) {
   const deps = { readReceiptFn, writeReceiptFn };
+  if(installedMode(root)==='official'){
+    const receipt=providers==null?readReceiptFn(root):null;
+    const want=providers??receipt?.choice?.subscriptions??Object.keys(receipt?.login??receipt?.online?.logins??{});
+    return verifyOfficialLogins(root,want);
+  }
   const configPath = teamclaudeConfigPath ?? resolveConfigPathFn({ root });
   const nodeBase = nodeDir ?? path.join(toolsDir(root), 'node');
 

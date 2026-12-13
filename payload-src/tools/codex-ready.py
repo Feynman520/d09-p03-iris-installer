@@ -20,7 +20,42 @@
 옵션: --json(판정 전체를 JSON으로, 마지막 줄은 같음) · 시험 전용: --status-file <json> · --no-cli-check
 같은 판정을 쓰는 곳: 같은 폴더의 gen-image.py(이 파일을 불러 쓴다 — 두 파일은 한 부품으로 함께 놓인다).
 """
-import sys, json, shutil, urllib.request
+import sys, json, shutil, urllib.request, os, pathlib, subprocess
+
+def gate_root():
+    folder = pathlib.Path(__file__).resolve().parent
+    if folder.name == "tools" and folder.parent.name == "claude" and folder.parent.parent.name == "_agent":
+        return folder.parents[2]
+    return pathlib.Path(os.environ.get("IRIS_ROOT") or r"C:\IRIS")
+
+def official_mode():
+    setup = gate_root() / "_agent" / "setup"
+    flag = setup / "iris-gate-mode.json"
+    receipt = setup / "package-receipt.json"
+    if flag.exists():
+        m = json.loads(flag.read_text(encoding="utf-8-sig"))
+        if m.get("version") != 1 or m.get("mode") not in ("official","legacy"):
+            raise ValueError("invalid gate setting")
+        return m["mode"] == "official"
+    return receipt.exists() and json.loads(receipt.read_text(encoding="utf-8-sig")).get("env",{}).get("gateMode") == "official"
+
+def official_ready():
+    root = gate_root()
+    tools = root / "_agent" / "shared" / "tools"
+    node = tools / "node" / "node.exe"
+    helper = tools / "face" / "daemon" / "official-tool.mjs"
+    env = dict(os.environ, IRIS_ROOT=str(root), CODEX_HOME=str(root / "_agent" / "codex"))
+    for name in ("NODE_OPTIONS","IRIS_FACE_STATE","OPENAI_API_KEY","OPENAI_BASE_URL","CHATGPT_BASE_URL","TEAMCLAUDE_CONFIG"):
+        env.pop(name,None)
+    if not node.is_file() or not helper.is_file():
+        return False, "gate-missing"
+    r = subprocess.run([str(node),str(helper)],env=env,cwd=tools,timeout=25,stdin=subprocess.DEVNULL,
+                       stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+    info = json.loads(r.stdout)
+    if r.returncode == 0 and info.get("ok") is True:
+        return True,"ok"
+    reason = info.get("reason")
+    return False, reason if reason in ("changed","login-required","limit") else "unavailable"
 
 TEAMCLAUDE_STATUS = "http://127.0.0.1:3456/teamclaude/status"
 STATUS_TIMEOUT = 5  # 초. 위 설명의 "길어도 5초"가 이 값이다.
@@ -82,6 +117,13 @@ def line(r):
 def readiness(status=None, cli_check=True):
     """판정 + CLI 확인. status 를 주지 않으면 중계기에서 읽는다."""
     if status is None:
+        try:
+            if official_mode():
+                ok, reason = official_ready()
+                return {"kind":"ready" if ok else "none","ok":ok,"accounts":["selected"] if ok else [],
+                        "reason":reason,"credit":None,"raw":[],"official":True}
+        except Exception:
+            return {"kind":"none","ok":False,"accounts":[],"reason":"gate-unavailable","credit":None,"raw":[],"official":True}
         try:
             status = fetch_status()
         except Exception as e:

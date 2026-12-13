@@ -2,7 +2,8 @@
 // 화면에 내는 글에는 열쇠 값 · 이메일 원문 · 프로그램이 낸 글의 원문을 싣지 않는다.
 // 연결을 바꾸는 흐름은 하나다: 새 연결을 "후보"로 받는다 → 그 후보로 실제 연결을 확인한다 → 성공한 그 후보만 바꿔 낀다(실패하면 옛 연결 그대로).
 import { makeContext } from './context.mjs';
-import { doctorPaths } from './home.mjs';
+import { doctorPaths,writeAtomic } from './home.mjs';
+import { officialMode,selected,newProfile,remember,loginArgs,statusArgs,checkStatus } from './official.mjs';
 import { stageClaudeFromIris, commitClaude, discardClaude, prepareCodexHome, stageCodexHome, commitCodex, discardCodex, codexLoggedIn, linkStatus, linkSummary, readCard, recordProbe, withLinkLock, keyPrint, autoLinkClaude, autoPrepareCodex } from './link.mjs';
 import { runAgent, PROBLEM_KO } from './launch.mjs';
 import { localStamp } from './report.mjs';
@@ -18,6 +19,7 @@ const STUCK = '지난번에 코덱스 연결을 바꿔 끼다 끊긴 것을 아�
 
 function statusText(root, now) {
   const s = linkStatus({ root, now });
+  if(s.official)return ['IRIS Doctor 전용 로그인',...['claude','codex'].map(k=>NAME[k]+'  '+(s[k].state==='ready'?'로그인을 확인했습니다.':s[k].state==='failed'?'다시 로그인해 주세요.':'연결하지 않았습니다.')+(s.active===k?' (선택됨)':''))].join('\n')+'\n';
   const lines = ['IRIS Doctor 연결 상태'];
   const c = s.claude;
   const linked = (st) => st === 'card' || st === 'ready' || st === 'expired';
@@ -30,6 +32,14 @@ function statusText(root, now) {
 
 /** 연결된(또는 후보) 계정으로 짧은 요청을 한 번 보낸다. → { ok } | { blocked: [...] } | { ok:false, guess, alive } */
 export async function probeOnce({ kind, root, ctx, card, codexHomeDir = null, now = Date.now(), run = runAgent, baseEnv = undefined, control = null }) {
+  if(officialMode(root)){
+    if(!card?.id)return {ok:false,kind:'auth',guess:'먼저 로그인해 주세요.'};
+    const r=await run({kind,root,toolsDir:ctx.layout==='installed'?ctx.toolsDir:null,purpose:'status',args:statusArgs(kind),
+      profileId:card.id,timeoutMs:15000,baseEnv,now,control});
+    const result=checkStatus(kind,r);
+    if(card.accountName&&result.ok&&result.account!==card.accountName)return {ok:false,kind:'auth',guess:'로그인 계정이 달라졌습니다.'};
+    return result;
+  }
   const paths = doctorPaths(root);
   const args = kind === 'claude' ? ['-p', PROBE_PROMPT, '--model', 'haiku'] : ['exec', '--skip-git-repo-check', '-s', 'read-only', '-C', paths.work, PROBE_PROMPT];
   const r = await run({ kind, root, toolsDir: ctx.layout === 'installed' ? ctx.toolsDir : null, args, card, capture: true, timeoutMs: 120_000, now, ...(codexHomeDir ? { codexHomeDir } : {}), ...(baseEnv ? { baseEnv } : {}), ...(control ? { control } : {}) });
@@ -106,6 +116,7 @@ const AUTO_WHY = new Set(['linked', 'prepared', 'no-root', 'no-iris-key', 'has-c
  */
 export async function autoPrepare({ root, ctx, now = Date.now(), which = 'both', from = 'cli' }) {
   const out = { v: 1, claude: null, codex: null };
+  if(officialMode(root))return out;
   const why = (w) => (AUTO_WHY.has(w) ? w : 'failed');
   if (which !== 'codex') {
     let r; try { r = await autoLinkClaude({ root, claudeDir: ctx?.claudeDir, now }); } catch { r = { linked: false, why: 'failed' }; }
@@ -141,6 +152,18 @@ async function runCommand0(cmd, sub, { now = Date.now(), ctx = makeContext({}), 
     const r = await withLinkLock(root, ({ recovered }) => (codex && recovered === 'failed' ? { text: STUCK, code: 1 } : fn()), { now });
     return r?.busy ? { text: BUSY, code: 1 } : r;
   };
+  if (officialMode(root) && ['login','link'].includes(cmd) && ['claude','codex'].includes(sub)) {
+    return locked(async()=>{
+      const id=newProfile(root,sub);
+      const login=await run({kind:sub,root,toolsDir:ctx.layout==='installed'?ctx.toolsDir:null,purpose:'login',
+        profileId:id,args:loginArgs(sub),capture:true,timeoutMs:15*60_000,baseEnv,now});
+      if(login.code!==0)return {text:'로그인이 끝나지 않아 기존 연결을 유지했습니다.\n',code:1};
+      const result=await probeOnce({kind:sub,root,ctx,card:{id},run,baseEnv,now});
+      if(!result.ok)return {text:'구독 로그인을 확인하지 못해 기존 연결을 유지했습니다.\n',code:1};
+      remember({root,kind:sub,id,ok:true,account:result.account,now,write:writeAtomic,activate:true});
+      return {text:statusText(root,now),code:0};
+    });
+  }
   if (cmd === 'link') {
     if (sub === 'status' || !sub) return { text: statusText(root, now), code: 0 };
     if (sub === 'summary') {
@@ -176,6 +199,7 @@ async function runCommand0(cmd, sub, { now = Date.now(), ctx = makeContext({}), 
       const p = await probeOnce({ kind: sub, root, ctx, card, now, run, baseEnv });
       if (p.blocked) return { text: blockedText(p.blocked), code: 1, why: 'blocked', problems: p.blocked };
       recordProbe({ root, kind: sub, ok: !!p.ok, now });
+      if(officialMode(root))return {text:statusText(root,now),code:p.ok?0:1,why:p.ok?'ok':'failed'};
       if (p.ok) return { text: `${NAME[sub]} 직통 연결 확인: 성공(중계기를 거치지 않고 답을 받았습니다).\n` + statusText(root, now), code: 0, why: 'ok' };
       return { text: `${NAME[sub]} 직통 연결 확인: 실패 — ${p.guess}.\n` + statusText(root, now), code: 1, why: 'failed' };
     }, { codex: sub === 'codex' });

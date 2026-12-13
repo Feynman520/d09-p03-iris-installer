@@ -162,7 +162,11 @@ async function probeLongKeyAddress() {
     `exit=${code} files=${untouched ? 'unchanged' : 'CHANGED'} ok=${result?.ok ?? '-'}`);
 }
 
-try {
+const product = readLock({ zipRoot: REPO });
+if (product?.package?.gateMode === 'official') {
+  const { probeOfficial } = await import('./official-login-probe.mjs');
+  await probeOfficial({repo:REPO, lock:product, judge});
+} else try {
   await probeDownloadAndLogin();
   await probeCliMissing();
   await probeLongKeyAddress();

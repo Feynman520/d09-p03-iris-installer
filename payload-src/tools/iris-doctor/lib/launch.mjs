@@ -12,6 +12,7 @@ import net from 'node:net';
 import dns from 'node:dns/promises';
 import { spawn, spawnSync } from 'node:child_process';
 import { doctorPaths, readJsonFile, inDoctorHome, CODEX_NEXT_RE } from './home.mjs';
+import { officialMode, selected, profile, statusArgs, loginArgs, checkStatus } from './official.mjs';
 import { cmdRelRefs } from './context.mjs';
 
 const exists = (p) => { try { return fs.existsSync(p); } catch { return false; } };
@@ -161,7 +162,7 @@ export function resolveAgent(kind, { toolsDir = null, baseEnv = process.env } = 
  * 띄우기 전 자기 점검(통신 0). → { ok, problems: [이름…] }
  * 하나라도 어긋나면 띄우지 않는다 — 문제는 정해 둔 이름으로만 돌려준다(값은 싣지 않는다).
  */
-export function selfCheck({ kind, env, agent, paths, card = null, now = Date.now() }) {
+export function selfCheck({ kind, env, agent, paths, card = null, now = Date.now(), official=false }) {
   const problems = [];
   for (const k of Object.keys(env)) if (FORBIDDEN.test(k) && !OWN_KEYS.has(k)) problems.push('forbidden-variable');
   if (!agent || agent.error || !agent.exe) problems.push(['program-missing', 'program-ambiguous', 'node-missing'].includes(agent?.error) ? agent.error : 'program-not-found');
@@ -172,12 +173,16 @@ export function selfCheck({ kind, env, agent, paths, card = null, now = Date.now
   if (!exists(paths.work)) problems.push('workdir-missing');
   if (kind === 'claude') {
     if (path.resolve(String(env.CLAUDE_CONFIG_DIR || '')) !== path.resolve(paths.claudeHome)) problems.push('config-not-doctor');
+    if(official){
+      if(env.CLAUDE_CODE_OAUTH_TOKEN)problems.push('key-not-subscription');
+    }else{
     const t = String(env.CLAUDE_CODE_OAUTH_TOKEN || '');
     if (!t) problems.push('key-missing');
     else if (/^sk-ant-api/i.test(t) || !/^sk-ant-oat/i.test(t)) problems.push('key-not-subscription'); // API 키(종량 과금) 모양이면 거절 — 모양 확인일 뿐 과금 상태의 증명은 아니다
     const exp = Number(card?.expiresAt);
     if (!Number.isFinite(exp) || exp <= 0) problems.push('key-expiry-unknown');
     else if (exp <= now + 5 * 60_000) problems.push('key-expired');
+    }
     // 전용 설정 폴더에 열쇠를 가져오는 명령 · 환경 칸이 끼어 있으면 안 된다. 설정 파일이 있는데 못 읽어도 멈춘다(무엇이 들었는지 모른다).
     const stFile = path.join(paths.claudeHome, 'settings.json');
     const st = readJsonFile(stFile);
@@ -188,10 +193,12 @@ export function selfCheck({ kind, env, agent, paths, card = null, now = Date.now
     if (managed && (managed.apiKeyHelper || (managed.env && Object.keys(managed.env).some((k) => /^(ANTHROPIC_|CLAUDE_CODE_USE_)/i.test(k))))) problems.push('managed-has-billing');
   } else if (kind === 'codex') {
     if (path.resolve(String(env.CODEX_HOME || '')) !== path.resolve(paths.codexHome)) problems.push('config-not-doctor');
+    if(!official){
     const auth = readJsonFile(path.join(paths.codexHome, 'auth.json'));
     if (!auth) problems.push('key-missing');
     else if (auth.OPENAI_API_KEY) problems.push('key-not-subscription');
     else if (!auth.tokens || !(auth.tokens.refresh_token || auth.tokens.access_token)) problems.push('key-missing');
+    }
     // Doctor 전용 코덱스 설정은 우리가 쓴 세 줄뿐이어야 한다 — 다른 연결 주소 · 공급자 · 도구 연결 · 훅이 끼어 있으면 멈춘다. 못 읽어도 멈춘다.
     const cfg = codexConfigProblem(path.join(paths.codexHome, 'config.toml'));
     if (cfg) problems.push(cfg);
@@ -261,20 +268,35 @@ export const CODEX_PINS = ['-c', 'model_provider="openai"', '-c', 'forced_login_
  * 에이전트를 띄운다. 자기 점검에 걸리면 띄우지 않고 { blocked: [문제…] } 를 돌려준다.
  * capture=true 면 출력을 모아 돌려준다(짧은 확인 호출용), 아니면 이 터미널에 그대로 잇는다(대화용).
  */
-export async function runAgent({ kind, root, toolsDir = null, args = [], baseEnv = process.env, card = null, capture = true, timeoutMs = 120_000, spawnFn = spawn, now = Date.now(), codexHomeDir = null, isolate = true, helpText = null, purpose = 'run', lookup = undefined, cwd = null, control = null }) {
+export async function runAgent({ kind, root, toolsDir = null, args = [], baseEnv = process.env, card = null, capture = true, timeoutMs = 120_000, spawnFn = spawn, now = Date.now(), codexHomeDir = null, isolate = true, helpText = null, purpose = 'run', lookup = undefined, cwd = null, control = null, profileId=null }) {
   // isolate = true 평소 설정을 모두 뗀다(지침 · 훅 · 플러그인까지) / 'hooks' = 치료 실행용: Doctor 전용 설정 폴더의 훅(가드)은 돌게 둔다(--safe-mode 를 빼고 나머지 격리 인자는 그대로)
   // cwd = 작업 폴더를 바꾼다(치료 실행은 IRIS 폴더 밖에서 돈다 — 프로젝트 지침이 끼지 않게). 없으면 Doctor 의 작업 폴더.
   // codexHomeDir = 바꾸는 중인 코덱스 후보 폴더로 띄운다(Doctor 집 바로 아래의 후보 폴더만 받는다)
   // purpose = 'login' 이면 코덱스 로그인을 받으러 띄우는 것이라 "열쇠 없음"만은 막지 않는다(나머지 점검은 그대로)
   const paths = { ...doctorPaths(root) };
+  const official=officialMode(root);
+  if(official){
+    if(!['claude','codex'].includes(kind)||codexHomeDir)return {blocked:['config-not-doctor']};
+    if(purpose==='login'||purpose==='status'){
+      if(!profileId)return {blocked:['config-not-doctor']};
+      paths[kind+'Home']=profile(root,kind,profileId);
+      args=purpose==='login'?loginArgs(kind):statusArgs(kind);
+      isolate=false;capture=true;
+    }else{
+      const saved=selected(root,kind);
+      if(!saved || card?.id!==saved.id || saved.lastFailAt)return {blocked:['key-missing']};
+      const identity=checkStatus(kind,await runAgent({kind,root,toolsDir,baseEnv,spawnFn,now,lookup,control,profileId:saved.id,purpose:'status',timeoutMs:15000}));
+      if(!identity.ok || (saved.accountName&&identity.account!==saved.accountName) || selected(root,kind)?.id!==saved.id)return {blocked:['key-not-subscription']};
+    }
+  }else if(profileId||purpose==='status')return {blocked:['config-not-doctor']};
   if (codexHomeDir) {
     if (kind !== 'codex' || !inDoctorHome(root, codexHomeDir, CODEX_NEXT_RE)) return { blocked: ['config-not-doctor'] };
     paths.codexHome = path.resolve(codexHomeDir);
   }
   const agent = resolveAgent(kind, { toolsDir, baseEnv });
-  const env = buildEnv({ kind, baseEnv, paths, token: kind === 'claude' ? card?.token ?? null : null, nodeDir: agent.nodeDir || null });
+  const env = buildEnv({ kind, baseEnv, paths, token: !official && kind === 'claude' ? card?.token ?? null : null, nodeDir: agent.nodeDir || null });
   await dropLocalProxies(env, lookup ? { lookup } : {}); // 다른 이름으로 이 PC 를 가리키는 프록시도 뺀다
-  const check = selfCheck({ kind, env, agent, paths, card, now });
+  const check = selfCheck({ kind, env, agent, paths, card, now, official });
   const problems = purpose === 'login' && kind === 'codex' ? check.problems.filter((x) => x !== 'key-missing') : check.problems;
   if (problems.length) return { blocked: problems };
   if (kind === 'claude' && isolate) {
@@ -318,7 +340,8 @@ export async function runAgent({ kind, root, toolsDir = null, args = [], baseEnv
     timer?.unref?.();
     try {
       child = spawnFn(agent.exe, [...agent.preArgs, ...args], { cwd: cwd && path.isAbsolute(cwd) && exists(cwd) ? cwd : paths.work, env, windowsHide: capture, shell: false, stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit' });
-      if (capture) { child.stdout.on('data', (d) => { if (out.length < 2_000_000) out += d.toString('utf8'); }); child.stderr.on('data', (d) => { if (err.length < 200_000) err += d.toString('utf8'); }); }
+      if(official&&purpose==='login'){child.stdout.resume();child.stderr.resume();}
+      else if (capture) { child.stdout.on('data', (d) => { if (out.length < 2_000_000) out += d.toString('utf8'); }); child.stderr.on('data', (d) => { if (err.length < 200_000) err += d.toString('utf8'); }); }
       child.on('error', (e) => finish({ error: String(e?.code || 'spawn') }));
       child.on('close', (code) => finish(stopped ? { stopped, out, alive: false } : timedOut ? { timeout: true, out, alive: false } : { code, out, err }));
     } catch (e) { finish({ error: String(e?.code || 'spawn') }); }

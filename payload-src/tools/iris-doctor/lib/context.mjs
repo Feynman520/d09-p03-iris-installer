@@ -183,6 +183,10 @@ export function makeContext(opts = {}) {
   const receiptFile = root ? path.join(root, '_agent', 'setup', 'package-receipt.json') : null;
   const receiptRead = opts.receipt !== undefined ? { value: opts.receipt } : (receiptFile ? readJson(receiptFile) : null);
   const receipt = receiptRead?.value && typeof receiptRead.value === 'object' ? receiptRead.value : null;
+  const gateFile=root?path.join(root,'_agent','setup','iris-gate-mode.json'):null;
+  const gate=gateFile&&exists(gateFile)?(opts.readJson??readJson)(gateFile)?.value:null;
+  const gateBroken=!!gateFile&&exists(gateFile)&&(gate?.version!==1||!['official','legacy'].includes(gate.mode));
+  const official=gateBroken||(gate?.mode??receipt?.env?.gateMode)==='official';
   // 영수증 파일이 있는데 읽지 못하면 "개발 PC"가 아니라 "설치본 · 영수증 깨짐"이다(설치본의 손상을 숨기지 않는다)
   const receiptBroken = opts.receiptBroken ?? (!receipt && !!receiptFile && exists(receiptFile));
   const layout = receipt || receiptBroken ? 'installed' : 'dev';
@@ -202,7 +206,7 @@ export function makeContext(opts = {}) {
 
   return {
     env, home, root, layout, receipt, receiptBroken, receiptFile, receiptAt: receiptRead?.mtime ?? null, local, doctorDir, toolsDir,
-    relayConfig, relaySibling, relayPort: Number(opts.relayPort ?? local.relayPort ?? 3456), facePort: Number(opts.facePort ?? local.facePort ?? 3458),
+    official,gateBroken,relayConfig, relaySibling, relayPort: Number(opts.relayPort ?? local.relayPort ?? 3456), facePort: Number(opts.facePort ?? local.facePort ?? 3458),
     installerPort: 3460, dashPort: 3457,
     faceDir, claudeDir, codexDir, doctorHome,
     shimsDir: root ? path.join(root, '_agent', 'shared', 'shims') : null,

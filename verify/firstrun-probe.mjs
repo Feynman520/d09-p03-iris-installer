@@ -73,8 +73,8 @@
 //        [--compare] [--control no-nudges|no-permissions] [--codex-auth apikey|chatgpt]
 //   인수 없이 = 잠금 판 검증: 잠금표의 두 CLI. 클로드는 설치기 함수로 내려받고(인터넷 필요), 코덱스는 빌드 캐시
 //   (_build/cache/npm/codex — 판이 잠금표와 같을 때)를 쓴다. `--claude-exe` · `--codex-cmd` 로 준 것도 잠금 판이어야 한다.
-//   --compare = 잠금표와 다른 판을 견줘 본다(판 일치를 요구하지 않음). --control(씨앗을 뺀 대조군) · --codex-auth chatgpt 는
-//   언제나 견주기다.
+//   --compare는 다른 판과 비교할 때 쓴다. 시작 설정을 빼거나 해당 판의 기본 로그인 방식과 다른 방식을 지정해도
+//   비교로만 기록한다. 공식 로그인 판의 기본은 ChatGPT, 옛 판의 기본은 API 키 모양의 가상 값이다.
 import fs from 'node:fs';
 import os from 'node:os';
 import http from 'node:http';
@@ -243,13 +243,24 @@ export function judgeCodex(obs) {
 // 죽은 주소 · 자식 환경
 // ---------------------------------------------------------------------------
 
-/** 무엇이 와도 503. 프록시로 온 CONNECT 도 503. 받은 것(메서드 · 호스트 · 경로)만 적는다 — 머리글 · 본문은 적지 않는다. */
-export async function startDeadServer() {
+/** 외부로 연결하지 않는다. 시험에서 명시했을 때만 임시 계정의 가상 작업 공간에 답한다. */
+export async function startDeadServer({workspace=false}={}) {
+  let replies=0;
   const hits = [];
   const server = http.createServer((req, res) => {
     let where = String(req.url ?? '').split('?')[0];
     hits.push({ at: Date.now(), method: req.method, host: req.headers.host ?? null, path: where.slice(0, 200) });
     req.resume();
+    const here='127.0.0.1:'+server.address().port;
+    const route='/api/codex/accounts/check';
+    if(workspace && req.method==='GET' && req.headers.host===here && (where===route || where==='http://'+here+route)){
+      replies++;
+      // 공개 CLI의 workspace_routing 시험과 같은 계정 목록 모양이다. 주소는 이 시험의 로컬 포트로 제한한다.
+      const account={id:'probe-account',name:'Offline',workspace_backend_origin:'https://'+here,account_routing_override:'NO_CONSTRAINT'};
+      res.writeHead(200,{'content-type':'application/json',connection:'close'});
+      res.end(JSON.stringify({accounts:[account]}));
+      return;
+    }
     res.writeHead(503, { 'content-type': 'application/json', connection: 'close' });
     res.end('{"error":{"type":"probe_offline","message":"firstrun-probe: no network in this run"}}');
   });
@@ -266,6 +277,7 @@ export async function startDeadServer() {
   const port = server.address().port;
   return {
     url: `http://127.0.0.1:${port}`, port, hits,
+    workspaceReplies:()=>replies,
     close: () => new Promise((resolve) => { try { server.closeAllConnections?.(); } catch { /* */ } server.close(() => resolve()); }),
   };
 }
@@ -365,9 +377,20 @@ export async function seedSoul({ root, lock, deadUrl, control = null, nodeStandI
   const toml = codexConfigTomlPath(root);
   const before = fs.readFileSync(toml, 'utf8');
   const relayOrigin = new URL(CODEX_RELAY_BASE_URL).origin;
+  if(lock?.package?.gateMode==='official'){
+    if(before.includes(relayOrigin)||/^\s*model_provider\s*=|^\s*\[model_providers\./m.test(before))
+      throw new Error('새 설치에 이전 연결 설정이 남아 있습니다.');
+    const u=new URL(deadUrl);
+    if(u.hostname!=='127.0.0.1'||u.protocol!=='http:'||!u.port||['3456','3457','3458'].includes(u.port))
+      throw new Error('시험용 주소를 확인해 주세요.');
+    const isolated='openai_base_url = "'+u.origin+'/v1"\nchatgpt_base_url = "'+u.origin+'"\nforced_login_method = "chatgpt"\n';
+    fs.writeFileSync(toml,isolated+before,'utf8');
+    changed.push('codex config.toml: official endpoints -> dead address');
+  }else{
   if (!before.includes(relayOrigin)) throw new Error(`config.toml 에 중계기 주소(${CODEX_PROVIDER_ID})가 없다 — 설치기가 쓰는 꼴이 바뀌었다`);
   fs.writeFileSync(toml, before.split(relayOrigin).join(deadUrl), 'utf8');
   changed.push('codex config.toml: relay origin -> dead address');
+  }
 
   if (control === 'no-nudges') {
     const file = claudeConfigJsonPath(root);
@@ -388,9 +411,8 @@ export async function seedSoul({ root, lock, deadUrl, control = null, nodeStandI
 
 /**
  * 형식만 갖춘 가짜 코덱스 로그인. 실제 PC 는 설치기의 로그인 단계가 ChatGPT 로그인 꼴의 이 파일을 만든다.
- * 여기서는 **열쇠 꼴**로 쓴다: ChatGPT 로그인 꼴은 시작할 때 chatgpt.com 에 계정을 묻고(account/read · workspace routing
- * discovery), 네트워크가 없으면 화면을 그리기 전에 끝난다(0.167.0 · 0.172.0 실측 2026-11-27) — 오프라인으로는 재현할 수 없다.
- * 그래서 이 재현이 보는 것은 "설정 · 화면" 까지이고, ChatGPT 로그인으로 시작하는 길은 실제 PC 시험의 몫이다.
+ * 공식 로그인 판에서는 가짜 ChatGPT 계정과 이 PC의 임시 서버가 답하는 가상 작업 공간으로 첫 화면을 본다.
+ * 실제 로그인과 한도 판정은 별도 시험이다. 옛 판에는 당시 시험에서 쓰던 가짜 키를 쓴다.
  */
 // 주소 꼴 글자를 소스에 그대로 적지 않는다(저장소 정화 검사가 주소 꼴을 전부 막는다) — 실재하지 않는 .invalid 주소.
 export const FAKE_LOGIN_EMAIL = ['probe', 'example.invalid'].join('@');
@@ -1042,7 +1064,8 @@ export function defaultWorkBase(repo = REPO, tmpDir = os.tmpdir()) {
   const inRepo = path.join(repo, '_build', 'firstrun-probe');
   let ascii = true;
   for (let i = 0; i < inRepo.length; i++) if (inRepo.charCodeAt(i) > 127) { ascii = false; break; }
-  if (ascii) return { base: inRepo, moved: false };
+  // 저장소의 CLAUDE.md가 외부 지침을 읽을지 묻는 창을 만들어 새 PC의 첫 화면을 가리지 않게 한다.
+  if (ascii && !fs.existsSync(path.join(repo,'CLAUDE.md'))) return { base: inRepo, moved: false };
   return { base: path.join(tmpDir, 'iris-firstrun-probe'), moved: true };
 }
 
@@ -1097,8 +1120,9 @@ export async function prepareClaude({ work, lock, deadUrl, install = installClau
 // 3 = 견주기(--compare)로 돌았고 본 것은 전부 맞았다 — 그래도 "잠금 판 검증 통과"(0)가 아니다.
 export const EXIT = Object.freeze({ ok: 0, failed: 1, skipped: 2, compare: 3 });
 
-export function parseArgs(argv) {
-  const o = { agent: 'both', face: null, claudeExe: null, codexCmd: null, work: null, logDir: null, label: null, control: null, codexAuth: 'apikey', keep: false, compare: false };
+export function parseArgs(argv,{official=false}={}) {
+  const standardAuth=official?'chatgpt':'apikey';
+  const o = { agent: 'both', face: null, claudeExe: null, codexCmd: null, work: null, logDir: null, label: null, control: null, codexAuth: standardAuth, keep: false, compare: false };
   const take = { '--agent': 'agent', '--face': 'face', '--claude-exe': 'claudeExe', '--codex-cmd': 'codexCmd', '--work': 'work', '--log-dir': 'logDir', '--label': 'label', '--control': 'control', '--codex-auth': 'codexAuth' };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -1111,7 +1135,7 @@ export function parseArgs(argv) {
   if (o.control && !['no-nudges', 'no-permissions'].includes(o.control)) throw new Error(`--control 은 no-nudges | no-permissions (${o.control})`);
   if (!['apikey', 'chatgpt'].includes(o.codexAuth)) throw new Error(`--codex-auth 는 apikey | chatgpt (${o.codexAuth})`);
   // 대조군(씨앗을 뺌) · 로그인 꼴 대조는 잠금 판 검증이 아니다 — 견주기로만 돈다.
-  if (o.control || o.codexAuth !== 'apikey') o.compare = true;
+  if (o.control || o.codexAuth !== standardAuth) o.compare = true;
   return o;
 }
 
@@ -1145,8 +1169,8 @@ function writeScreenLog(file, title, obs) {
 async function main(argv) {
   const t0 = Date.now();
   const log = (m) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1)}s] ${m}`);
-  const opt = parseArgs(argv);
   const lock = readLock({ zipRoot: REPO });
+  const opt = parseArgs(argv,{official:lock?.package?.gateMode==='official'});
   const lockVer = { claude: lock?.parts?.claude?.version ?? null, codex: lock?.parts?.codex?.version ?? null };
   const fallback = opt.work ? null : defaultWorkBase();
   const workBase = path.resolve(opt.work ?? fallback.base);
@@ -1160,7 +1184,7 @@ async function main(argv) {
   console.log(opt.compare
     ? 'mode: 견주기(--compare) — 이 실행의 결과는 "잠금 판 검증 통과"가 아니다'
     : `mode: 잠금 판 검증 (claude ${lockVer.claude ?? '-'} · codex ${lockVer.codex ?? '-'})`);
-  if (fallback?.moved) console.log(`work folder: ${workBase} (저장소 경로에 ASCII 가 아닌 글자가 있어 임시 폴더 아래로 — defaultWorkBase)`);
+  if (fallback?.moved) console.log(`work folder: ${workBase} (개발용 지침과 경로의 영향을 피하려고 임시 폴더에서 검사합니다.)`);
 
   // 받은 경로는 지우지 않는다 — 그 아래에 이번 실행의 폴더를 새로 만들고 그 폴더만 정리한다.
   // 폴더를 만든 **바로 다음 줄부터** try/finally 다: 그 뒤 무엇이 던져도(기록 폴더 · 화면 규칙 · 죽은 주소 띄우기) 정리를 거친다.
@@ -1179,7 +1203,7 @@ async function main(argv) {
     const screenRe = loadFaceScreenRegexes(faceDir);
     out.screenRules = { source: screenRe.source, drift: screenRe.drift, missing: screenRe.missing };
     log(`screen rules: ${screenRe.source}${screenRe.drift.length ? ` (창의 식이 사본과 다름: ${screenRe.drift.join(', ')})` : ''}${screenRe.missing.length && screenRe.source === 'face' ? ` (창에서 못 읽음: ${screenRe.missing.join(', ')})` : ''}`);
-    dead = await startDeadServer();
+    dead = await startDeadServer({workspace:opt.codexAuth==='chatgpt' && want.includes('codex')});
 
     // 띄우려는 실행 파일의 판을 잠금표와 견준다. 잠금 판 검증에서는 맞을 때만 띄운다(null 을 돌려주면 띄우지 않는다).
     const versionGate = (agent, versionText) => {
@@ -1282,7 +1306,7 @@ async function main(argv) {
       const r = removeRunDir(work);
       cleanup = r.removed ? { state: 'removed' } : { state: 'failed', path: work, error: r.error };
     }
-    out.deadServer = { requests: dead?.hits.length ?? 0, byTarget: summarizeHits(dead?.hits ?? []) };
+    out.deadServer = { requests: dead?.hits.length ?? 0, workspaceReplies:dead?.workspaceReplies()??0, byTarget: summarizeHits(dead?.hits ?? []) };
     out.results = results;
     out.cleanup = cleanup;
     out.exitCode = exitCodeOf(results, { compare: opt.compare, cleanupFailed: cleanup.state === 'failed' });

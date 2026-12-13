@@ -17,7 +17,7 @@ import { planUpdateReset, applyUpdateReset, ALWAYS_RESET } from '../installer/li
 // 아니다), 영혼 폴더는 `soulRoot` 주입으로 임시 폴더 안(SOUL_ROOT)에 두며, 영수증
 // 읽기·쓰기·세팅 엔진·창 다시 열기·마무리가 전부 주입이라 C:\ 아래에 아무것도 쓰지
 // 않는다(2.0.39 전에는 soulRoot 를 안 넘겨 서버 기록이 진짜 C:\ALPHA-AUTO-TEST 에
-// 쌓였다). 대신 **잠금표만은 진짜**를 먹인다 — 업데이트가 33개 부품을 다 보는지가 이
+// 쌓였다). 대신 **잠금표만은 진짜**를 먹인다 — 업데이트가 현재 부품을 다 보는지가 이
 // 시험의 핵심이기 때문이다.
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REAL_LOCK = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'lock.json'), 'utf8'));
@@ -286,7 +286,7 @@ test('plan (2.0.68): 잠금표에서 빠진 부품이 옛 영수증에 적혀 �
 // 서버 경로
 // ===========================================================================
 
-test('auto: 업데이트는 v2 세팅 엔진을 돌린다 — 진짜 잠금표 33개 부품, v1 install() 은 부르지 않는다', async () => {
+test('auto: 업데이트는 v2 세팅 엔진을 돌린다 — 실제 잠금표의 모든 부품, v1 install() 은 부르지 않는다', async () => {
   const zipRoot = makeZipRoot('zip-auto');
   const store = receiptStore(priorReceipt({ version: '1.9.0' }));
   const relaunchCalls = [];
@@ -339,7 +339,10 @@ test('auto: 업데이트는 v2 세팅 엔진을 돌린다 — 진짜 잠금표 3
     assert.equal(ctx.root, SOUL_ROOT);
     assert.equal(ctx.offline, true);
     assert.equal(Object.keys(ctx.lock.parts).length, Object.keys(REAL_LOCK.parts).length);
-    assert.ok(Object.keys(ctx.lock.parts).length >= 33, '진짜 잠금표(부품 33개)가 그대로 들어간다');
+    assert.deepEqual(ctx.lock.parts, REAL_LOCK.parts, '설치할 부품 이름과 버전, 지문이 전부 같아야 한다');
+    for (const part of ['python','node','codex','claude','face','iris-doctor','mcp-relay']) {
+      assert.ok(ctx.lock.parts[part], part + ' 필수 부품 누락');
+    }
     assert.equal(ctx.lock.parts.python.version, REAL_LOCK.parts.python.version);
     assert.deepEqual(ctx.choice, priorReceipt().choice, 'ⓑⓒ 는 영수증이 답한다');
     assert.equal(ctx.payloadDir, path.join(zipRoot, 'payload'));

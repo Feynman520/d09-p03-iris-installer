@@ -19,6 +19,7 @@ import nodeFs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { StageError, isStageError } from '../lib/errors.mjs';
+import { checkGateUpgrade } from '../lib/official-gate.mjs';
 import {
   readReceipt as defaultReadReceipt,
   writeReceipt as defaultWriteReceipt,
@@ -319,6 +320,8 @@ export async function runSetup(ctx, options = {}) {
 
   const { root } = engineCtx;
   const log = engineCtx.log;
+  try {checkGateUpgrade(root,engineCtx.lock,engineCtx.fs);}
+  catch(e){return {ok:false,failed:{id:null,code:'E-GATE-MODE',message:e.message,detail:null},pending:[],stages:{}};}
 
   // 영수증은 "지금까지 무엇이 끝났나"의 유일한 진실 소스다. 서버가 준 사본이
   // 낡았을 수 있으니(다른 창에서 이미 한 번 돌았다) 디스크 것을 한 번 더 읽는다.
