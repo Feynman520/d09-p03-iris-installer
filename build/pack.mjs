@@ -473,7 +473,7 @@ export async function pack({
   // Lands at installer\patches\teamclaude\rules.json -- the first candidate
   // installer/lib/install.mjs's resolvePatchRules() looks for inside a zip.
   // Optional so tests can pack a self-contained fake installerDir.
-  if (patchRulesFile && fs.existsSync(patchRulesFile)) {
+  if (lock.package?.gateMode !== 'official' && patchRulesFile && fs.existsSync(patchRulesFile)) {
     const rulesDest = path.join(installerDest, PATCH_RULES_REL);
     fs.mkdirSync(path.dirname(rulesDest), { recursive: true });
     fs.copyFileSync(patchRulesFile, rulesDest);

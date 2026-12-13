@@ -101,9 +101,11 @@ test('pack: ships patches/teamclaude/rules.json into installer/, and nothing els
   fs.mkdirSync(path.join(stageDir, 'payload'), { recursive: true });
   fs.writeFileSync(path.join(stageDir, 'payload', 'manifest.json'), '{}');
 
+  const legacyLock = path.join(tmp, 'legacy-patch-lock.json');
+  fs.writeFileSync(legacyLock, JSON.stringify({package:{version:'0.0.2'},parts:{}}));
   const { zipPath } = await pack({
     stageDir, outDir: path.join(tmp, 'out-patches'), manifest: { package: { version: '0.0.2' } },
-    installerDir, patchRulesFile: rulesFile,
+    installerDir, patchRulesFile: rulesFile, lockFile:legacyLock,
   });
 
   const extractDir = path.join(tmp, 'extracted-patches');
@@ -125,6 +127,25 @@ test('pack: ships patches/teamclaude/rules.json into installer/, and nothing els
   const bareDir = path.join(tmp, 'extracted-bare');
   await extractZip(bare, bareDir);
   assert.ok(!fs.existsSync(path.join(bareDir, 'installer', 'patches')));
+});
+
+test('pack: 수동 로그인 설치본은 옛 중계기 수정 규칙도 배포하지 않는다', async () => {
+  const local = path.join(tmp, 'manual-connection');
+  const stageDir = path.join(local,'stage');
+  const installerDir = path.join(local,'installer');
+  fs.mkdirSync(path.join(stageDir,'payload'),{recursive:true});
+  fs.mkdirSync(installerDir,{recursive:true});
+  fs.writeFileSync(path.join(stageDir,'payload','manifest.json'),'{}');
+  fs.writeFileSync(path.join(installerDir,'IRIS-설치.cmd'),'@echo off\r\n');
+  const lockFile = path.join(local,'lock.json');
+  const patchRulesFile = path.join(local,'rules.json');
+  const manifest = {package:{version:'0.0.3',gateMode:'official'},parts:{}};
+  fs.writeFileSync(lockFile, JSON.stringify(manifest));
+  fs.writeFileSync(patchRulesFile,'{"files":[]}');
+  const {zipPath} = await pack({stageDir, installerDir, lockFile, manifest, patchRulesFile, outDir:path.join(local,'out')});
+  const dir = path.join(local,'check');
+  await extractZip(zipPath,dir);
+  assert.equal(fs.existsSync(path.join(dir,'installer','patches','teamclaude','rules.json')),false);
 });
 
 // 2026-09-12 final review C1/C2: the shipped zip must carry the shared

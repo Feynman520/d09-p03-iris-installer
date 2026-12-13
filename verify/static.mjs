@@ -765,7 +765,7 @@ async function main() {
         for(const id of expectedAbsent){
           if(lock.parts[id] || manifest.parts[id])problems.push('자동전환 부품이 들어 있습니다. '+id);
         }
-        for(const file of ['payload/relay','payload/dash','payload/tools/iris-auth.zip']){
+        for(const file of ['payload/relay','payload/dash','payload/tools/iris-auth.zip','installer/patches/teamclaude']){
           if(fs.existsSync(path.join(tmpDir,file)))problems.push('제외한 파일이 남아 있습니다. '+file);
         }
         const cli=read('installer/lib/official-gate.mjs');
