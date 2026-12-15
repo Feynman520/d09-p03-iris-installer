@@ -13,7 +13,7 @@ export function macPathParts(root) {
   return [shimsDir(root), path.join(tools, 'node', 'bin'), path.join(tools, 'git', 'bin'), path.join(tools, 'python', 'bin')];
 }
 
-// installer/lib/shims.mjs 의 agentShim 과 같은 목록이어야 한다(시험 mac/tests 가 두 목록을 대조한다).
+// installer/lib/shims.mjs 의 agentShim 과 같은 목록이어야 한다(시험 tests/mac-install.test.mjs 가 두 목록을 대조한다).
 export const CLEAN_VARS = Object.freeze(['TEAMCLAUDE_CONFIG', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY',
   'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN_FD', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX',
   'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDE_CODE_USE_MANTLE', 'IRIS_LONGKEY_FILE', 'ANTHROPIC_CUSTOM_HEADERS', 'CODEX_API_KEY', 'CODEX_ACCESS_TOKEN', 'CHATGPT_BASE_URL',

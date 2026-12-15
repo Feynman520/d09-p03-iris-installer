@@ -35,6 +35,10 @@ rm -rf "$WORK"; mkdir -p "$WORK"
 WORK="$(cd "$WORK" && pwd -P)"
 ROOT="$WORK/soul"; APPS="$WORK/apps"; export IRIS_APP_DIR="$APPS"
 
+step "0 unit tests of the Mac installer code"
+node --test "$repo/tests/mac-install.test.mjs" >"$WORK/unit.log" 2>&1 || { cat "$WORK/unit.log" >&2; fail "unit tests"; }
+ok "unit tests: $(grep -E ' (pass|fail|skipped) [0-9]+$' "$WORK/unit.log" | sed 's/^[^a-z]*//' | tr '\n' ' ')"
+
 step "1 build the Mac bundle"
 node "$repo/mac/build.mjs" --win-zip "$WIN_ZIP" --face-dir "$FACE_DIR" --out "$WORK/out" --cache "$WORK/cache"
 bundle="$(ls "$WORK"/out/IRIS-Setup-mac-arm64_v*.tar.gz | head -1)"
