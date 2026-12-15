@@ -126,7 +126,7 @@ function tarDir(dir, outFile) {
   sh(TAR, ['-czf', outFile, '-C', dir, '.']);
 }
 
-function extractWinZip(zip, dest) {
+export function extractWinZip(zip, dest) {
   fs.rmSync(dest, { recursive: true, force: true });
   fs.mkdirSync(dest, { recursive: true });
   if (WIN) sh(TAR, ['-xf', zip, '-C', dest]);
@@ -135,6 +135,16 @@ function extractWinZip(zip, dest) {
   if (!hit) throw new Error('윈도우 묶음 안에서 payload 폴더를 찾지 못했습니다');
   return path.join(hit, 'payload');
 }
+
+/** 묶음에 싣는 코드 폴더와, 그 안에서 싣지 않는 것. 묶음 대조 도구(mac/verify-bundle.mjs)가 같은 표를 쓴다. */
+export const CODE_TREES = Object.freeze({
+  installer: (rel) => /(^|\/)(ui|AGENTS\.md|CLAUDE\.md)$/.test(rel) || /\.(ps1|cmd|vbs)$/i.test(rel),
+  lib: (rel) => /(^|\/)(AGENTS\.md|CLAUDE\.md)$/.test(rel),
+  mac: (rel) => /(^|\/)(AGENTS\.md|CLAUDE\.md|tests)$/.test(rel),
+});
+/** 윈도우 묶음의 훅 가운데 맥 판(mac/hooks)으로 바꿔 싣는 것. */
+export const HOOKS_REPLACED = /^block-blanket-kill\.|^guard-iris-path\./;
+export const TAR_EXE = TAR;
 
 export async function build(opts) {
   const winLock = readJson(path.join(REPO, 'lock.json'));
@@ -154,9 +164,7 @@ export async function build(opts) {
   const payload = path.join(stage, 'payload');
 
   log('① 설치 프로그램 코드');
-  copyTree(path.join(REPO, 'installer'), path.join(stage, 'installer'), (rel) => /(^|\/)(ui|AGENTS\.md|CLAUDE\.md)$/.test(rel) || /\.(ps1|cmd|vbs)$/i.test(rel));
-  copyTree(path.join(REPO, 'lib'), path.join(stage, 'lib'), (rel) => /(^|\/)(AGENTS\.md|CLAUDE\.md)$/.test(rel));
-  copyTree(MAC_DIR, path.join(stage, 'mac'), (rel) => /(^|\/)(AGENTS\.md|CLAUDE\.md|tests)$/.test(rel));
+  for (const [dir, skip] of Object.entries(CODE_TREES)) copyTree(path.join(REPO, dir), path.join(stage, dir), skip);
   fs.copyFileSync(path.join(REPO, 'lock.json'), path.join(stage, 'lock.json'));
   fs.writeFileSync(path.join(stage, 'package.json'), `${JSON.stringify({ name: 'iris-installer-mac', version, type: 'module', private: true }, null, 2)}\n`);
 
@@ -164,7 +172,7 @@ export async function build(opts) {
   const parts = {};
   for (const dir of ['policy', 'setup']) copyTree(path.join(winPayload, dir), path.join(payload, dir));
   const hooks = path.join(payload, 'policy', 'hooks');
-  for (const f of fs.readdirSync(hooks)) if (/^block-blanket-kill\.|^guard-iris-path\./.test(f)) fs.rmSync(path.join(hooks, f), { force: true });
+  for (const f of fs.readdirSync(hooks)) if (HOOKS_REPLACED.test(f)) fs.rmSync(path.join(hooks, f), { force: true });
   copyTree(path.join(MAC_DIR, 'hooks'), hooks);
   fs.rmSync(path.join(payload, 'policy', '_cosmos.ico'), { force: true });
   const add = (idp, part, file) => {
