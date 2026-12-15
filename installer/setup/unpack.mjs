@@ -36,7 +36,6 @@
 //   · 두 번 돌리면 아무것도 쓰지 않는다(`_agent\setup\unpack-state.json` 대조).
 import nodeFs from 'node:fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { extractZip, listArchive } from '../../lib/zip.mjs';
 import { StageError } from '../lib/errors.mjs';
@@ -45,9 +44,9 @@ import {
   preserveAside, restorePart, stripMotw, carryOver, defaultVerifiers,
 } from '../lib/install.mjs';
 import { writeShims, shimsDir } from '../lib/shims.mjs';
-import { usesOfficial, prepareMode } from '../lib/official-gate.mjs';
-import { portableTeamclaudeConfigPath } from '../lib/login.mjs';
+import { prepareMode } from '../lib/official-gate.mjs';
 import { readReceipt, writeReceipt } from '../lib/receipt.mjs';
+import { retireInstalled } from '../lib/retire-installed.mjs';
 import { listHolders, listFileHolders, splitHolders, holdersText } from '../lib/holders.mjs';
 import * as userpathDefault from '../lib/userpath.mjs';
 
@@ -88,14 +87,10 @@ export const SKELETON_OWNED = new Set(['ontology-spec', 'folder-icon']);
 
 // 놓는 순서. 런타임이 먼저다 — 뒤 부품의 검증이 동봉 node·python 을 쓰고,
 // `messenger` 는 `face` 의 설치기를 통해 들어가므로 face 뒤여야 한다.
-// `manage` 는 `teamclaude` 와 **같은 폴더**를 dest 로 쓰는 낱개 파일이라 그 뒤에.
 export const UNPACK_ORDER = [
   // 런타임
   'node', 'python', 'pyyaml', 'uv', 'age', 'git',
-  // 에이전트·중계기·앱
-  'codex', 'teamclaude', 'manage', 'dash', 'face', 'messenger', 'updater', 'mcp-relay', 'iris-auth',
-  // IRIS Doctor(2.0.66): 동봉 node 로 돌고(옆 폴더 `..\node`) 창 · 중계기 부품을 검진하므로 그것들 뒤에 놓는다.
-  'iris-doctor',
+  'codex', 'face', 'messenger', 'updater', 'mcp-relay',
   // 도구
   'superpowers', 'self-improve', 'playwright-mcp',
   'hwp-automation', 'excel-automation', 'ppt-automation', 'word-automation', 'pdf-automation',
@@ -126,11 +121,6 @@ export const UNPACK_ORDER = [
 //   'hoist-wheel-scripts'  바퀴(.whl) 안 `*.data\scripts\*.exe` 를 dest 바로 밑으로
 //                          한 벌 더 복사한다(uv.exe 경로를 판마다 예측 가능하게).
 //
-// intact (선택, 부품 하나에만 건다):
-//   'manifest'  그 폴더 안의 지문 목록(manifest.json)과 놓인 파일이 **전부 맞을 때만** "이미 놓였다"로 본다
-//               (doctorBundleCheck). 다른 통째 부품은 폴더가 있으면 건너뛰지만, 이 칸을 건 부품은 같은 판이어도
-//               파일 하나가 바뀌었거나 · 없어졌거나 · 낯선 파일이 끼었으면 다시 놓는다(옛 사본은 `<dest>.prev`).
-//               맞으면 **읽기만 한다** — 두 번 돌려도 아무것도 쓰지 않는다.
 export const V2_LAYOUT = {
   node: { kind: 'archive', strip: 1, mode: 'slot' },
   python: { kind: 'archive', strip: 1, mode: 'slot' },
@@ -142,9 +132,6 @@ export const V2_LAYOUT = {
   age: { kind: 'archive', strip: 1, mode: 'slot' },
   git: { kind: 'archive', strip: 0, mode: 'slot' },
   codex: { kind: 'archive', strip: 0, mode: 'slot' },
-  teamclaude: { kind: 'archive', strip: 0, mode: 'slot' },
-  manage: { kind: 'file', mode: 'merge' },
-  dash: { kind: 'archive', strip: 0, mode: 'slot' },
   // `carryOver` = 그 사람 것이라 새 사본으로 옮겨 타야 하는 폴더(세션 카드·설정·
   // 설치한 모듈). v1 install.mjs 와 같은 목록이며 바꾸면 업데이터도 같이 고쳐야
   // 한다.
@@ -157,13 +144,6 @@ export const V2_LAYOUT = {
   updater: { kind: 'archive', strip: 0, mode: 'slot' },
   // MCP 중계기(설계-MCP중계기.md 9절): 동봉 python 으로 도는 표준 라이브러리 파이썬 묶음.
   'mcp-relay': { kind: 'archive', strip: 0, mode: 'slot' },
-  // 로그인 열쇠 감시(2.0.53): IRIS 창이 `_agent\shared\tools\iris-auth` 를 찾으면 계정·보안 「로그인 열쇠」 절이 켜진다.
-  'iris-auth': { kind: 'archive', strip: 0, mode: 'slot' },
-  // IRIS Doctor(2.0.66): IRIS 가 먹통일 때 부르는 프로그램. IRIS 창(daemon\paths.mjs)과 Doctor 자신(lib\context.mjs)이
-  // `_agent\shared\tools\iris-doctor` 를 찾는다. Doctor 는 시작할 때 자기 파일을 지문 목록과 견줘, 한 바이트라도 다르면 그 실행에서는
-  // 치료를 시작하지 않는다 — 그래서 이 부품만 `intact: 'manifest'` 로 "깨졌으면 같은 판이어도 다시 놓는다"(6-1).
-  // Doctor 의 집(`_agent\doctor` — 열쇠 · 진료 기록)은 이 폴더 밖이라 부품을 바꿔 놓아도 딸려 가지 않는다(설치기는 그 집에 쓰지 않는다).
-  'iris-doctor': { kind: 'archive', strip: 0, mode: 'slot', intact: 'manifest' },
   superpowers: { kind: 'archive', strip: 0, mode: 'slot' },
   'self-improve': { kind: 'archive', strip: 0, mode: 'slot' },
   'playwright-mcp': { kind: 'archive', strip: 0, mode: 'slot' },
@@ -192,11 +172,16 @@ export const V2_LAYOUT = {
   ontology: { kind: 'archive', strip: 0, mode: 'merge' },
 };
 
+// 단일 파일 부품은 같은 폴더의 다른 자료에 영향을 주지 않고 파일 하나만 갱신한다.
+function layoutFor(ctx,id){
+  return V2_LAYOUT[id] ?? (lockField(ctx,id,'kind')==='file'
+    ? {kind:'file',mode:'merge'} : {kind:'archive',strip:0,mode:'slot'});
+}
+
 // 실제로 풀 부품 목록. 잠금표에 없는 것·`redistribute:"download"`(허가서상 동봉
 // 못 하는 claude·document-skills)·뼈대 몫은 뺀다.
 export function partsToUnpack(ctx) {
   const lockParts = ctx?.lock?.parts ?? {};
-  const manual=usesOfficial(ctx);
   const known = new Set([...UNPACK_ORDER, ...Object.keys(lockParts)]);
   const ordered = [
     ...UNPACK_ORDER.filter((p) => lockParts[p]),
@@ -205,7 +190,7 @@ export function partsToUnpack(ctx) {
     ...Object.keys(lockParts).filter((p) => !UNPACK_ORDER.includes(p)),
   ];
   return ordered.filter((p) => {
-    if(manual && ['teamclaude','manage','dash','iris-auth'].includes(p))return false;
+    if (['teamclaude','manage','dash','iris-auth','iris-doctor'].includes(p)) return false;
     if (SKELETON_OWNED.has(p)) return false;
     if (!known.has(p)) return false;
     const redistribute = lockField(ctx, p, 'redistribute');
@@ -260,81 +245,6 @@ function writeState(fs, root, state) {
   fs.renameSync(tmp, file);
 }
 
-// ---------------------------------------------------------------------------
-// IRIS Doctor 묶음의 온전함(2.0.66)
-// ---------------------------------------------------------------------------
-
-// 이 가운데 하나라도 없으면 Doctor 가 뜨지 못한다: 실행 입구 · 시작 파일(바로가기가 여는 것) · 차림표 · 시작 파일의 도우미 ·
-// node 를 못 찾았을 때 보이는 고정 안내.
-export const DOCTOR_REQUIRED = Object.freeze([
-  'iris-doctor.mjs', 'IRIS Doctor.cmd', 'lib/session.mjs', 'lib/start-check.ps1', 'guide/cannot-start.ko.txt',
-]);
-const DOCTOR_MANIFEST = 'manifest.json';
-
-/**
- * Doctor 묶음 폴더가 지문 목록(manifest.json)과 맞는가 — **읽기만 한다**(아무것도 쓰지 않는다).
- *   ① 꼭 있어야 할 파일이 있다(목록에도 들어 있다) ② 목록의 모든 파일이 있고 sha256 이 같다 ③ 목록에 없는 파일이 없다(목록 자신 제외).
- * Doctor 가 시작할 때 하는 대조(그쪽 lib\integrity.mjs checkShipped)와 같은 규칙을 설치기 쪽에 따로 둔다 —
- * 설치기는 부품의 코드를 불러오지 않는다(깨졌을 수 있는 것을 실행해 그것이 깨졌는지 묻지 않는다).
- * → { ok, detail, missing: […], changed: […], added: […], version }
- */
-export function doctorBundleCheck(fs, dir) {
-  const out = { ok: false, detail: '', missing: [], changed: [], added: [], version: null };
-  const abs = (rel) => path.join(dir, ...String(rel).split('/'));
-  const gone = DOCTOR_REQUIRED.filter((f) => !fs.existsSync(abs(f)));
-  if (gone.length) return { ...out, missing: gone, detail: `없음: ${gone.join(', ')}` };
-  let listed;
-  try { listed = JSON.parse(fs.readFileSync(path.join(dir, DOCTOR_MANIFEST), 'utf8')); } catch { return { ...out, detail: `${DOCTOR_MANIFEST} 을 읽지 못함` }; }
-  const files = Array.isArray(listed?.files) ? listed.files : null;
-  // 목록의 경로는 폴더 안의 것만: '/' 로 나눈 평범한 이름들(.. · 드라이브 · 맨 앞 '/' · 역슬래시는 받지 않는다)
-  const plain = (p) => typeof p === 'string' && p.length > 0 && p.length < 300 && !/[\\:*?"<>|]/.test(p) && p.split('/').every((s) => s && s !== '.' && s !== '..');
-  if (!files || files.length === 0 || !files.every((f) => f && plain(f.path) && /^[0-9a-f]{64}$/.test(String(f.sha256)))) return { ...out, detail: `${DOCTOR_MANIFEST} 의 모양이 다름` };
-  const want = new Map(files.map((f) => [f.path, String(f.sha256)]));
-  if (want.size !== files.length) return { ...out, detail: `${DOCTOR_MANIFEST} 에 같은 파일이 두 번 적힘` };
-  const unlisted = DOCTOR_REQUIRED.filter((f) => !want.has(f));
-  if (unlisted.length) return { ...out, missing: unlisted, detail: `${DOCTOR_MANIFEST} 에 꼭 있어야 할 파일이 빠짐: ${unlisted.join(', ')}` };
-  const version = typeof listed.version === 'string' ? listed.version : null;
-  // 지금 놓인 파일 전부(목록 자신만 빼고). **평범한 파일과 평범한 폴더만** 받는다: 심볼릭 링크 · 연결 폴더(junction)
-  // 같은 재분석 지점은 따라가지 않고 그 자체로 실패다 — 목록의 파일을 바깥 파일을 가리키는 링크로 바꿔 놓으면 내용 지문은
-  // 같게 나오지만 그것은 이 묶음의 파일이 아니다(2026-11-28 코드 검토 지적). `lstat` 로 본다(링크를 따라가지 않는다).
-  // 이름은 **대소문자까지** 목록과 같아야 한다(대소문자만 바뀐 파일은 "없어짐 + 낯선 파일"). 0바이트 파일은 목록의 지문과 같으면 받는다.
-  const have = new Set();
-  const linked = [];
-  const plainEntry = (p) => { const st = fs.lstatSync(p); return st.isSymbolicLink() ? 'link' : st.isDirectory() ? 'dir' : st.isFile() ? 'file' : 'other'; };
-  const walk = (rel) => {
-    for (const name of fs.readdirSync(rel ? abs(rel) : dir)) {
-      const r = rel ? `${rel}/${name}` : name;
-      const kind = plainEntry(abs(r));
-      if (kind === 'dir') walk(r);
-      else if (kind === 'file') have.add(r);
-      else linked.push(r);
-    }
-  };
-  try {
-    if (plainEntry(dir) !== 'dir') return { ...out, version, detail: '부품 폴더가 평범한 폴더가 아님(링크 · 연결 폴더)' };
-    walk('');
-  } catch { return { ...out, version, detail: '폴더를 읽지 못함' }; }
-  if (linked.length) return { ...out, version, added: linked, detail: `링크 · 연결 폴더가 끼어 있음(평범한 파일만 받는다): ${linked.slice(0, 5).join(', ')}` };
-  have.delete(DOCTOR_MANIFEST);
-  const missing = []; const changed = []; const added = [];
-  for (const [rel, hash] of want) {
-    if (!have.has(rel)) { missing.push(rel); continue; }
-    try { if (createHash('sha256').update(fs.readFileSync(abs(rel))).digest('hex') !== hash) changed.push(rel); } catch { changed.push(rel); }
-  }
-  for (const rel of have) if (!want.has(rel)) added.push(rel);
-  const ok = missing.length === 0 && changed.length === 0 && added.length === 0;
-  const names = [...changed, ...missing, ...added].slice(0, 5).join(', ');
-  const detail = ok
-    ? `파일 ${want.size}개 지문 일치(Doctor ${version ?? '판 모름'})`
-    : `지문 목록과 다름 — 바뀜 ${changed.length} · 없어짐 ${missing.length} · 낯선 파일 ${added.length}: ${names}`;
-  return { ok, detail, missing, changed, added, version };
-}
-
-// 배치표의 `intact` 칸: 그 부품이 "이미 놓였다"고 봐도 되는가(읽기만 한다). 칸이 없는 부품은 늘 참(예전 그대로).
-function stillIntact(fs, layout, slot) {
-  if (layout?.intact !== 'manifest') return true;
-  try { return doctorBundleCheck(fs, slot).ok; } catch { return false; }
-}
 
 // ---------------------------------------------------------------------------
 // 검증기
@@ -408,8 +318,6 @@ function archiveCountProbe(ctx, archive, dest, { strip = 0, atLeast = null } = {
  *   · 실행 파일이 있는 부품 → 실제로 `--version` 을 돌린다(node·python·git·codex)
  *   · 진입 파일이 잠금표에 있는 부품 → 그 파일이 있는지(playwright-mcp cli.js 등)
  *   · 그 외 압축 부품 → 압축 안 파일 수와 놓인 파일 수 대조
- * 중계기(teamclaude)는 **띄우지 않는다** — 3456 을 건드리지 않는다는 규칙이고,
- * 로그인 전에는 중계할 것도 없다.
  */
 export function v2Verifiers(ctx) {
   const root = ctx.root;
@@ -447,20 +355,6 @@ export function v2Verifiers(ctx) {
     const exe = path.join(dest('age'), 'age.exe');
     return { ok: fs.existsSync(exe), detail: exe };
   };
-  V.teamclaude = async () => {
-    const entry = path.join(dest('teamclaude'), 'node_modules', '@karpeleslab', 'teamclaude', 'src', 'index.js');
-    return { ok: fs.existsSync(entry), detail: entry };
-  };
-  V.manage = async () => {
-    const f = path.join(dest('manage'), 'teamclaude-manage.ps1');
-    return { ok: fs.existsSync(f), detail: f };
-  };
-  V.dash = async () => {
-    const d = dest('dash');
-    const need = ['dashboard.html', 'launch.mjs', 'server.mjs', 'ensure-proxy.mjs', 'ensure-dash.mjs'];
-    const gone = need.filter((f) => !exists(fs, d, f));
-    return { ok: gone.length === 0, detail: gone.length ? `없음: ${gone.join(',')}` : need.join(',') };
-  };
   V.face = async () => {
     const pkg = path.join(dest('face'), 'package.json');
     if (!fs.existsSync(pkg)) return { ok: false, detail: 'package.json 없음' };
@@ -494,21 +388,6 @@ export function v2Verifiers(ctx) {
     if (!fs.existsSync(entry) || !fs.existsSync(shim)) return { ok: false, detail: `${entry} 또는 mcp_relay\shim.py 없음` };
     const ok = fs.readFileSync(entry, 'utf8').includes('def main(') && fs.readFileSync(shim, 'utf8').includes('class Shim');
     return { ok, detail: ok ? entry : `${entry} 내용이 중계기 진입점이 아님` };
-  };
-  V['iris-auth'] = async () => {
-    const d = dest('iris-auth');
-    const need = ['status.mjs', 'longkey.mjs', 'lib.mjs'];
-    const gone = need.filter((f) => !exists(fs, d, f));
-    if (gone.length) return { ok: false, detail: `없음: ${gone.join(',')}` };
-    // IRIS 창 authDir() 가 찾는 표지 = status.mjs. 내용이 판정 도구인지까지 본다.
-    const ok = fs.readFileSync(path.join(d, 'status.mjs'), 'utf8').includes('export function gather');
-    return { ok, detail: ok ? need.join(',') : 'status.mjs 내용이 열쇠 점검 도구가 아님' };
-  };
-  V['iris-doctor'] = async () => {
-    // 압축 안 파일 수만 세는 기본 검증보다 강하게: 꼭 있어야 할 파일 + 지문 목록의 모든 파일 sha256 + 목록에 없는 파일 0.
-    // Doctor 를 실행해 보지는 않는다(설치 검사 · 연습 실행에서 Doctor 의 실제 호출 0).
-    const r = doctorBundleCheck(fs, dest('iris-doctor'));
-    return { ok: r.ok, detail: r.detail };
   };
   V['document-mcp-wheelhouse'] = async () => {
     const d = dest('document-mcp-wheelhouse');
@@ -635,20 +514,16 @@ export async function run(ctx) {
 
   ensureDir(root, { fs });
 
-  // 2026-09-17 실제 사용자 실측(2.0.4): 이전 설치가 띄운 우리 프로그램(한도 화면 서버)이
-  // `tools\teamclaude-dash` 를 붙잡고 있어 아홉 번째 부품에서 EBUSY 로 섰고, 「다시 시도」로는
-  // 풀리지 않았다. 그래서 **아무것도 옮기기 전에** 실제로 바꿀 부품이 하나라도 있고 그 폴더에서
-  // 도는 우리 프로그램이 있으면 그 목록과 함께 멈춘다 — 화면이 「IRIS 프로그램 닫고 다시 시도」를
-  // 내민다. 바꿀 부품이 없으면(같은 판 재실행·이어하기) 프로그램이 돌고 있어도 막지 않는다.
+  // 현재 작업 중인 프로그램이 파일을 열어 두었다면 교체 전에 멈춘다.
   const willPlace = parts.filter((partId) => {
-    const layout = V2_LAYOUT[partId] ?? { kind: 'archive', strip: 0, mode: 'slot' };
+    const layout = layoutFor(ctx, partId);
     const destRel = lockField(ctx, partId, 'dest');
     if (!destRel) return true;
     const dest = underRoot(root, destRel);
     const slot = layout.slot ? path.join(dest, layout.slot) : dest;
     const prior = state.parts[partId];
     const present = ownedFiles(layout, dest) ? ownedFiles(layout, dest).every((f) => fs.existsSync(f)) : fs.existsSync(slot);
-    return !(prior?.verified && sameIdentity(prior.identity, partIdentity(ctx, partId)) && present && stillIntact(fs, layout, slot));
+    return !(prior?.verified && sameIdentity(prior.identity, partIdentity(ctx, partId)) && present);
   });
   const procs = ctx.processes ?? {
     list: (r) => listHolders(r, { run: ctx.run }),
@@ -666,7 +541,7 @@ export async function run(ctx) {
 
   for (let i = 0; i < parts.length; i += 1) {
     const partId = parts[i];
-    const layout = V2_LAYOUT[partId] ?? { kind: 'archive', strip: 0, mode: 'slot' };
+    const layout = layoutFor(ctx, partId);
     const destRel = lockField(ctx, partId, 'dest');
     if (!destRel) {
       throw new StageError('E-UNPACK', `부품 "${partId}" 이(가) 어디로 가야 하는지 잠금표에 없습니다.`, { part: partId });
@@ -678,18 +553,13 @@ export async function run(ctx) {
 
     const identity = partIdentity(ctx, partId);
     const prior = state.parts[partId];
-    // 낱개 파일 부품(manage 등)은 폴더가 아니라 **그 파일**이 있어야 건너뛴다(2.0.30). 같은 폴더를 쓰는 다른 부품(teamclaude)이
-    // 이번 업데이트에서 폴더째 새로 놓이면 파일은 사라졌는데 폴더만 보고 건너뛰어, 중계기 시작 스크립트 없이 남았다
-    // (2026-09-20 데스크탑: 2.0.29 = 중계기 부품이 바뀐 첫 업데이트 → 그 뒤 대시보드 "프록시에 연결할 수 없음").
     // 섞여 사는 폴더에 파일 몇 개로 사는 부품(gen-image, 2.0.65)도 같다: 폴더가 아니라 **그 파일 전부**가 있어야 건너뛴다.
     // 폴더는 그 사람 것과 함께 쓰므로 늘 있다 — 폴더만 보면 파일 하나가 빠져도(지워졌거나, 옛 한 파일 설치본) 영영 다시 놓지 않는다.
     const owned = ownedFiles(layout, dest);
     const presence = layout.kind === 'file'
       ? [path.join(dest, path.basename(String(lockField(ctx, partId, 'file') ?? '')))]
       : (owned ?? [slot]);
-    // `intact` 를 건 부품(Doctor, 2.0.66)은 폴더가 있는 것으로 모자라다: 지문 목록 대조가 맞아야 건너뛴다(맞으면 읽기만 한다).
-    // 같은 판을 다시 놓는 것이므로 깨진 사본은 여느 통째 부품처럼 `<dest>.prev` 로 옮겨 남긴다.
-    if (prior?.verified && sameIdentity(prior.identity, identity) && presence.every((p) => fs.existsSync(p)) && stillIntact(fs, layout, slot)) {
+    if (prior?.verified && sameIdentity(prior.identity, identity) && presence.every((p) => fs.existsSync(p))) {
       recorded.skipped.push(partId);
       recorded.parts[partId] = { ...prior, skipped: true };
       progress({ done: i + 1, total: parts.length, label: partId });
@@ -835,6 +705,12 @@ export async function run(ctx) {
   }
 
   log(`[unpack] 부품 ${recorded.placed.length}개 놓음, ${recorded.skipped.length}개 그대로(같은 판), MotW ${recorded.motw}개 제거`);
+  try {
+    const retired = retireInstalled(root, state, fs);
+    if (retired.length) recorded.retired = retired;
+  } catch(e) {
+    throw new StageError('E-UNPACK', '예전 프로그램을 닫고 다시 시도해 주세요. '+e.message, { code:e.code });
+  }
   return { recorded, pending };
 }
 
@@ -1037,7 +913,6 @@ function hoistWheelScripts(fs, dest) {
 // ⑤-2 심·환경변수
 // ---------------------------------------------------------------------------
 
-export const RELAY_BASE_URL = 'http://127.0.0.1:3456';
 
 // uv 는 판이 폴더 이름에 들어가는(`uv\0.12.14`) 유일한 shim 이라 `lib\shims.mjs`
 // 의 고정 템플릿에 넣을 수 없다. 여기서 만든다 — 규칙은 같다: **ASCII·CRLF**,
@@ -1067,7 +942,6 @@ export function childPathPrefix(root) {
 export async function runEnv(ctx) {
   const fs = ctx?.fs ?? nodeFs;
   const root = ctx?.root;
-  const official=usesOfficial(ctx);
   if (!root) throw new StageError('E-ENV', '설치 폴더 경로가 없어 환경을 준비할 수 없습니다.', { ctx: 'root' });
   const log = typeof ctx.log === 'function' ? ctx.log : () => {};
   const rel = (p) => path.relative(root, p).split(path.sep).join('\\') || '.';
@@ -1112,8 +986,8 @@ export async function runEnv(ctx) {
 
   let shims;
   try {
-    shims = writeShims(root, agents, {official});
-    if(official)recorded.gateMode={mode:'official',created:prepareMode(ctx)};
+    recorded.gateMode={mode:'official',created:prepareMode(ctx)};
+    shims = writeShims(root, agents);
   } catch (err) {
     throw new StageError('E-ENV', '명령 바로가기(shim)를 만들지 못했습니다.', { error: String(err?.message ?? err) });
   }
@@ -1133,18 +1007,9 @@ export async function runEnv(ctx) {
   }
 
   // ── 환경변수 ──────────────────────────────────────────────────────────
-  // `TEAMCLAUDE_CONFIG` = 이 영혼 안의 중계기 설정 파일(⑤-7 relay 가 만드는 바로
-  // 그 파일). 계약 v2 표에는 앞의 세 개만 적혀 있지만 **네 번째가 반드시 있어야
-  // 한다**(2026-09-15 검토 지적): `lib\login.mjs` 의 resolveTeamclaudeConfigPath
-  // 는 영수증 `env.teamclaudeConfig` 를 1순위로 읽고, P01 Face 의
-  // `daemon\wake.mjs` 는 폴백 없이 그 값만 본다. 없으면 로그인·중계기가
-  // `%USERPROFILE%\.config\teamclaude.json`(= 이 개발 PC의 진짜 계정 파일)을
-  // 건드리게 된다. v1 `install.mjs` 가 같은 값을 같은 자리에 적었다.
-  const teamclaudeConfig = portableTeamclaudeConfigPath(root);
   const vars = {
     CLAUDE_CONFIG_DIR: claudeCfg,
     CODEX_HOME: codexHome,
-    ...(official?{}:{ANTHROPIC_BASE_URL:RELAY_BASE_URL,TEAMCLAUDE_CONFIG:teamclaudeConfig}),
   };
   recorded.vars = { ...vars };
 
@@ -1161,18 +1026,6 @@ export async function runEnv(ctx) {
       for (const [key, value] of Object.entries(vars)) {
         const r = await userpath.setUserEnv(key, value);
         if (r?.previous != null) recorded.userEnv.previous[key] = r.previous;
-      }
-      // 2.0.35: 로그온 자동 시작 — 중계기(3456)가 IRIS 창을 열지 않아도 떠 있게(어느 터미널에서나 claude/codex 가 되게).
-      // 실패는 설치를 막지 않는다(기록만). 심 자체도 실행 때 중계기를 확인·기동하므로 이것은 두 번째 안전망이다.
-      if (!official && typeof userpath.setRunKey === 'function') {
-        const vbs = path.join(dir, 'relay-autostart.vbs');
-        try {
-          const r = await userpath.setRunKey('IRIS relay', `wscript.exe //nologo "${vbs}"`);
-          recorded.userEnv.autostart = { name: 'IRIS relay', changed: !!r?.changed, ...(r?.previous ? { previous: r.previous } : {}) };
-        } catch (err) {
-          recorded.userEnv.autostart = { name: 'IRIS relay', changed: false, error: String(err?.message ?? err) };
-          log(`[env] 로그온 자동 시작 등록 실패(계속 진행): ${String(err?.message ?? err)}`);
-        }
       }
       recorded.userEnv.applied = userpath?.recording !== true;
       if (!recorded.userEnv.applied) recorded.userEnv.skippedReason = userpath?.skippedReason ?? 'recording';
@@ -1203,15 +1056,11 @@ export async function runEnv(ctx) {
   // ── 영수증 `env` (v1 install.mjs 와 같은 자리·같은 모양) ───────────────
   // 이것은 엔진이 쓰는 `receipt.setup.<단계>` 와 **다른 최상위 칸**이다. 계약은
   // 단계가 `setup[id]` 를 직접 쓰지 못하게 할 뿐이고, `env` 는 v1 때부터
-  // 설치기가 "어디에 무엇을 걸어 두었는가"를 적어 온 자리다. 여기에 값이 없으면
-  //   · `lib\login.mjs resolveTeamclaudeConfigPath` 가 사용자 홈의 진짜 계정
-  //     파일로 떨어지고(⑥-3 로그인·⑥-4 중계기가 남의 설정을 건드린다)
-  //   · P01 Face 의 `daemon\wake.mjs` 는 폴백이 없어 세션에 값을 못 넘긴다.
+  // 설치기와 제거 프로그램이 함께 읽는 설정이다.
   recorded.receiptEnv = writeReceiptEnv(ctx, {
     root,
     claudeCfg,
     codexHome,
-    teamclaudeConfig,
     shims: dir,
     userEnv: recorded.userEnv,
   });
@@ -1259,12 +1108,11 @@ export function writeCodexInstalled(ctx, root, info) {
 //                          `readReceipt(root)?.env` 가 답할 수 있어야 한다.
 //                          디스크에 이미 영수증이 있으면 **그 위에 `env` 칸만**
 //                          얹어 다시 쓴다(다른 칸은 한 글자도 건드리지 않는다).
-export function writeReceiptEnv(ctx, { root, claudeCfg, codexHome, teamclaudeConfig, shims, userEnv }) {
-  const official=usesOfficial(ctx);
+export function writeReceiptEnv(ctx, { root, claudeCfg, codexHome, shims, userEnv }) {
   const env = {
     CLAUDE_CONFIG_DIR: claudeCfg,
     CODEX_HOME: codexHome,
-    ...(official?{gateMode:'official'}:{ANTHROPIC_BASE_URL:RELAY_BASE_URL,TEAMCLAUDE_CONFIG:teamclaudeConfig,teamclaudeConfig}),
+    gateMode:'official',
     shims,
     pathShim: shims, // v1 이름(옛 영수증을 읽는 코드가 있다)
     applied: !!userEnv?.applied,

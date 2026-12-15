@@ -127,9 +127,8 @@ export function loginStateOf(receipt, provider, subscriptions = []) {
   const a = receipt?.login?.[provider];
   const b = receipt?.online?.logins?.[provider];
   const raw = a?.state ?? b?.state ?? null;
-  if (raw === 'cli-done') return 'waiting'; // CLI 는 됐지만 중계기 등록 전 = 아직 끝난 게 아니다
+  if (raw === 'cli-done') return 'waiting';
   if (LOGIN_STATES.has(raw)) return raw;
-  if (a?.relay === true || b?.relay === true) return 'done';
   return 'waiting';
 }
 
@@ -139,26 +138,6 @@ export function loginBlock(receipt, subscriptions = []) {
     out[provider] = loginStateOf(receipt, provider, subscriptions);
   }
   return out;
-}
-
-export function relayBlock(receipt) {
-  const r = receipt?.online?.relay ?? {};
-  return { state: r.state ?? 'pending', accounts: Number(r.accounts ?? 0) };
-}
-
-// 2.0.66 — 클로드 1년 열쇠 한 줄(설치 화면의 「1년 열쇠 받기(권장)」 카드 결과). **IRIS 창 세션용 1년 열쇠**를 설치 때
-// 받았는가만 말한다(중계기 계정의 열쇠와는 무관하다). 영수증 `online.logins.claude` 의 longKey · longKeyExpiresAt 에서 만든다.
-// 이름 · 열쇠는 없다. **상태 판정(handoffState)에는 쓰지 않는다** — 받지 않았어도 설치는 `ready` 다.
-export const LONGKEY_HOW_TO = '설정 → 계정 · 보안 → 1년 열쇠 받기';
-
-export function claudeLongKeyBlock(receipt, subscriptions = []) {
-  if(receipt?.env?.gateMode==='official')return {state:'not-needed',expiresAt:null,howTo:null};
-  if (!subscriptions.includes('claude')) return { state: 'not-needed', expiresAt: null, howTo: null };
-  const c = receipt?.online?.logins?.claude ?? {};
-  const ms = Number(c.longKeyExpiresAt);
-  const expiresAt = Number.isFinite(ms) && ms > 0 ? new Date(ms).toISOString() : null;
-  if (c.longKey === true) return { state: 'received', expiresAt, howTo: null };
-  return { state: 'not-received', expiresAt: null, howTo: LONGKEY_HOW_TO };
 }
 
 /**
@@ -262,9 +241,6 @@ export function buildHandoff(ctx, {
     leadAgent,
     login,
     ...gateNotice(root, receipt, fs),
-    relay: relayBlock(receipt),
-    // 2.0.66: IRIS 창 세션용 클로드 1년 열쇠를 설치 때 받았는가(received · not-received · not-needed) — 안내용 한 줄, 판정에는 안 쓴다.
-    claudeLongKey: claudeLongKeyBlock(receipt, subscriptions),
     setup: { allDone: setup.allDone, failed: setup.failed },
     folders,
     // 2.0.35: 첫 세션이 볼 구조 상태. interview = 설치기가 R/D/P 를 만들지 않았고 첫 세션이 인터뷰로 만든다.
@@ -308,10 +284,10 @@ export function readHandoff(root, { fs = nodeFs } = {}) {
 }
 
 /**
- * refreshHandoffAfterOnline(ctx) — 로그인·중계기가 끝난 뒤 서버가 부른다.
+ * refreshHandoffAfterOnline(ctx) — 공식 로그인가 끝난 뒤 서버가 부른다.
  *
  * 설치기가 ⑨ 검사에서 이 파일을 쓸 때는 아직 로그인 전이라 `login-pending`
- * 이다. 온라인 묶음이 끝나면 같은 파일의 로그인·중계기·상태만 갱신한다.
+ * 이다. 온라인 묶음이 끝나면 같은 파일의 공식 로그인·상태만 갱신한다.
  * Face 가 이미 고쳐 둔 `cowork.prompted` 는 건드리지 않는다(계약: 그 칸만
  * Face 의 것이다).
  */
@@ -332,36 +308,17 @@ export function refreshHandoffAfterOnline(ctx, { fs = ctx?.fs ?? nodeFs, now = n
     writtenAt: now.toISOString(),
     login,
     ...gateNotice(root, receipt, fs),
-    relay: relayBlock(receipt),
-    claudeLongKey: claudeLongKeyBlock(receipt, subscriptions),
     setup: { allDone: setup.allDone, failed: setup.failed },
     state: handoffState({ setup, login, subscriptions }),
   };
+  delete next.claudeLongKey;
+  delete next.relay;
   if (next.state === 'ready' && !next.setupCompletedAt) next.setupCompletedAt = now.toISOString();
   const file = assertInside(root, handoffPath(root), { fs });
   atomicWriteJson(fs, file, next);
   return { path: file, handoff: next, written: true };
 }
 
-/**
- * refreshHandoffLongKey(ctx) — 「1년 열쇠 받기」 카드의 결과가 났을 때 서버가 부른다(2.0.66).
- * 이미 있는 인수 문서의 `claudeLongKey` **한 칸만** 갈아 끼운다 — state · login · relay · writtenAt · cowork 를
- * 비롯한 다른 칸은 읽은 그대로 다시 쓴다. 인수 문서가 없으면 만들지 않는다. 내용이 같으면 쓰지 않는다.
- */
-export function refreshHandoffLongKey(ctx, { fs = ctx?.fs ?? nodeFs } = {}) {
-  const root = ctx.root;
-  const prior = readHandoff(root, { fs });
-  if (!prior) return { path: handoffPath(root), handoff: null, written: false, reason: 'no-handoff' };
-  const subscriptions = Array.isArray(prior.subscriptions) ? prior.subscriptions : [];
-  const block = claudeLongKeyBlock(ctx.receipt ?? {}, subscriptions);
-  if (JSON.stringify(prior.claudeLongKey ?? null) === JSON.stringify(block)) {
-    return { path: handoffPath(root), handoff: prior, written: false, reason: 'unchanged' };
-  }
-  const next = { ...prior, claudeLongKey: block };
-  const file = assertInside(root, handoffPath(root), { fs });
-  atomicWriteJson(fs, file, next);
-  return { path: file, handoff: next, written: true };
-}
 
 // ---------------------------------------------------------------------------
 // 설치기 프로그램 사본 (D2-21)
@@ -550,6 +507,6 @@ export function copyInstallerProgram(ctx, { fs = ctx?.fs ?? nodeFs, log = ctx?.l
 }
 
 export default {
-  writeHandoff, buildHandoff, refreshHandoffAfterOnline, refreshHandoffLongKey, copyInstallerProgram,
+  writeHandoff, buildHandoff, refreshHandoffAfterOnline, copyInstallerProgram,
   handoffPath, firstMessageText, handoffState, setupSummary,
 };

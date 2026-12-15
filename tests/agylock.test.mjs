@@ -1,7 +1,7 @@
 // installer/lib/agylock.mjs — Antigravity 화면 잠금의 설치기 쪽 판정(2.0.67).
 //
 // 열쇠 파일은 시험이 그때그때 임시 폴더에 쓴다. 저장소 · 시험 자료에 실제 파일로 두지 않는다(맨 아래 시험이 본다).
-// 창(P01) · 대시보드의 판정 모듈은 **순수 함수만** 부른다 — 진짜 영혼의 열쇠를 읽는 함수(lockInfo 등)는 부르지 않는다.
+// 실제 계정을 사용하지 않고 창의 잠금 판정과 비교한다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -28,7 +28,7 @@ function putKey(root, content) {
 }
 
 // 입력표 — [이름, 열쇠 파일의 글(문자열이 아니면 "읽지 못함"), 여는가]
-// 창 · 대시보드와 같은 답이 나와야 하는 표다. 줄을 더할 때는 여는 줄을 늘리지 않는지 먼저 본다(여는 글은 "객체 + 정확히 open" 뿐).
+// 창과 같은 답이 나와야 한다.
 const TABLE = [
   ['읽지 못함(null)', null, false],
   ['읽지 못함(undefined)', undefined, false],
@@ -228,35 +228,35 @@ test('창(IRIS-Face)의 판정 모듈과 같은 입력표 → 같은 답 (창 �
   assert.equal(compared, TABLE.length * DEFAULTS.length);
 });
 
-// --- 대시보드의 판정 함수와 같은 답(있을 때만) ----------------------------------------------------
-// 대시보드 원본이 아직 잠금을 모르는 판일 수 있어(잠금이 든 사본은 빌드 때 IRIS_DASH_SOURCE 로 가리킨다) 없으면 건너뛴다.
-test('대시보드의 agyLock 과 같은 입력표 → 같은 답 · 같은 까닭 (대시보드 소스에 그 함수가 있을 때)', async (t) => {
-  let lockSource = null;
-  try { lockSource = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'lock.json'), 'utf8')).parts?.dash?.source ?? null; } catch { /* 없으면 후보에서 뺀다 */ }
-  const candidates = [process.env.IRIS_DASH_SOURCE, lockSource ? path.resolve(ROOT_DIR, lockSource) : null].filter(Boolean);
-  let dash = null;
-  for (const dir of candidates) {
-    const file = path.join(dir, 'lib.mjs');
-    if (!fs.existsSync(file)) continue;
-    const mod = await import(pathToFileURL(file).href);
-    if (typeof mod.agyLock === 'function') { dash = mod; break; }
-  }
-  if (!dash) { t.skip(`잠금 판정(agyLock)이 든 대시보드 소스를 찾지 못함(본 자리 ${candidates.length}곳)`); return; }
-  assert.equal(dash.AGY_LOCK_DEFAULT, AGY_LOCK_DEFAULT, '기본값이 대시보드와 같다');
-  assert.deepEqual(dash.AGY_KEY_FILE, AGY_KEY_FILE, '열쇠 자리가 대시보드와 같다');
-  for (const [name, text] of TABLE) {
-    for (const def of DEFAULTS) {
-      const opt = def === undefined ? {} : { def };
-      const theirs = dash.agyLock({ root: 'X:\\practice', readText: asReader(text), ...opt });
-      const ours = agyLock('X:\\practice', { readText: asReader(text), ...opt });
-      assert.deepEqual(ours, theirs, `대시보드와 다르다: ${name} / 기본값 ${String(def)}`);
+test('창과 설치기의 잠금 해제 사유가 같다. 계정 설정 파일로 잠금이 풀리지 않는다', async () => {
+  const {dir} = faceSourceDir();
+  if (!dir && !RELEASE_GATE) return;
+  assert.ok(dir, 'IRIS_FACE_SOURCE');
+  const face = await import(pathToFileURL(path.join(dir, 'daemon', 'agents', 'antigravity.lock.mjs')).href);
+  const folder = tmpRoot('manual');
+  try {
+    const setup = path.join(folder, '_agent', 'setup');
+    fs.mkdirSync(setup, { recursive: true });
+    fs.writeFileSync(path.join(setup,'gate-antigravity.json'), OPEN);
+    fs.writeFileSync(path.join(setup,'iris-gate-mode.json'), '{"version":1,"mode":"official"}');
+    assert.deepEqual(agyLock(folder), {state:'locked',why:'no-key'});
+    for (const [name, text] of TABLE) {
+      for (const def of DEFAULTS) {
+        const ours=agyLock(folder, {readText:asReader(text), def});
+        const theirs=face.judgeLock(def ?? AGY_LOCK_DEFAULT, typeof text === 'string' ? text : null);
+        assert.equal(ours.state, theirs.state, name);
+        assert.equal(ours.why === 'key', theirs.source === 'key', name);
+        assert.equal(ours.why === 'default-open', theirs.source === 'default' && theirs.state === 'open', name);
+      }
     }
-  }
-  for (const root of [null, '', 0]) {
-    assert.deepEqual(agyLock(root, { readText: asReader(OPEN) }), dash.agyLock({ root, readText: asReader(OPEN) }), `루트 ${String(root)}`);
+    putKey(folder, OPEN);
+    assert.deepEqual(agyLock(folder), {state:'open', why:'key'});
+    fs.unlinkSync(path.join(folder, ...AGY_KEY_FILE));
+    assert.equal(agyLocked(folder), true);
+  } finally {
+    fs.rmSync(folder, {recursive:true,force:true});
   }
 });
-
 // --- 열쇠 파일은 저장소에 없다 -------------------------------------------------------------------
 test('저장소의 추적 파일에 iris-keys.json 이 없다(열쇠는 시험이 임시 폴더에만 쓴다)', (t) => {
   let tracked;

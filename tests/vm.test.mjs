@@ -427,20 +427,13 @@ test('the scenario table covers S01..S11 and matches 설계-v2 10절 placement',
   }
 });
 
-test('judgeRelayProbe: 운전기의 중계기 시작 결과가 있으면 실패는 곧 시나리오 실패다 (S13 몫, 2026-09-17)', async () => {
-  const { judgeRelayProbe } = await import('../verify/vm/run.mjs');
-  assert.deepEqual(judgeRelayProbe({}), { ok: true, reason: '' }, '옛 운전기·못 간 경우는 다른 판정이 말한다');
-  assert.deepEqual(judgeRelayProbe({ drive: { relayProbe: { ok: true, accounts: 0 } } }), { ok: true, reason: '중계기 시작 OK(계정 0)' });
-  const bad = judgeRelayProbe({ drive: { relayProbe: { ok: false, code: 'E-ONLINE-RELAY', message: '중계기를 시작하지 못했습니다 — 포트 3456 에서 답하지 않습니다.' } } });
-  assert.equal(bad.ok, false);
-  assert.match(bad.reason, /중계기 시작 실패: 중계기를 시작하지 못했습니다/);
-  // 계정 0 이라 중계기가 스스로 끝난 것은 로그인 전의 정상 전제 — 통과(설정·스크립트·실행 파일까지 확인된 것).
-  const zero = judgeRelayProbe({ drive: { relayProbe: { ok: false, code: 'E-ONLINE-RELAY', message: '중계기를 시작하지 못했습니다 — 시작 스크립트가 오류로 끝났습니다(코드 1: TeamClaude did not become ready (process exited). Check x.stderr.log -- No accounts configured. | Add an account first:)' } } });
-  assert.equal(zero.ok, true);
-  assert.match(zero.reason, /계정 0이라 시작 보류/);
-  // 관리 스크립트가 stderr 마지막 5줄만 실어 첫 줄("No accounts configured.")이 잘린 실제 문장(09-18 01:27).
-  const cut = judgeRelayProbe({ drive: { relayProbe: { ok: false, code: 'E-ONLINE-RELAY', message: '중계기를 시작하지 못했습니다 — 시작 스크립트가 오류로 끝났습니다(코드 1: TeamClaude did not become ready (process exited). Check x.stderr.log --  | Add an account first: |   teamclaude import           Import from Clau)' } } });
-  assert.equal(cut.ok, true, '"Add an account first" 만 남아도 같은 뜻');
+test('가상 환경에서 공식 로그인 방식과 옛 계정 정보 유무를 검사한다',async()=>{
+  const {judgeGateProbe}=await import('../verify/vm/run.mjs');
+  assert.ok(judgeGateProbe({}).ok);
+  assert.ok(judgeGateProbe({drive:{gateProbe:{official:true,clean:true}}}).ok);
+  for(const drive of [{gateProbe:{official:false,clean:true}},{gateProbe:{official:true,clean:false}},{relayProbe:{ok:true}}]){
+    assert.equal(judgeGateProbe({drive}).ok,false);
+  }
 });
 
 test('S03 runs the installer as a standard user out of the shared public folder', () => {

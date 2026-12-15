@@ -139,7 +139,9 @@ async function runExplorer(zipPath, dir, expected) {
 }
 
 function runExpandArchive(zipPath, dir, expected) {
-  const r = ps('$ErrorActionPreference = "Stop"; Expand-Archive -LiteralPath $env:IRIS_ZIP -DestinationPath $env:IRIS_DEST -Force', { IRIS_ZIP: zipPath, IRIS_DEST: dir });
+  // A parent pwsh can put its .NET-only archive module on Windows PowerShell's
+  // module path. Verify the extractor bundled with the engine we actually run.
+  const r = ps('$ErrorActionPreference = "Stop"; [Console]::OutputEncoding=[Text.Encoding]::UTF8; Import-Module (Join-Path $PSHOME "Modules/Microsoft.PowerShell.Archive/Microsoft.PowerShell.Archive.psd1") -Force; Expand-Archive -LiteralPath $env:IRIS_ZIP -DestinationPath $env:IRIS_DEST -Force', { IRIS_ZIP: zipPath, IRIS_DEST: dir });
   if (r.code !== 0) return { label: 'expand-archive', ok: false, detail: r.err.split('\n')[0] };
   return judge('expand-archive', dir, expected);
 }

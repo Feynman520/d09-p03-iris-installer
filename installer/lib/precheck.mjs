@@ -275,40 +275,8 @@ export function checkPowerShell(bundle) {
   return { ok: versionOk && languageOk, version: versionStr, languageMode };
 }
 
-// Ports 3456 (TeamClaude proxy) / 3457 (dashboard) / 3458 (Face daemon) /
-// 3460 (this installer). Each entry's `path`+`match` was picked from a
-// real-PC probe (2026-09-15, read-only `curl`) of what that service
-// actually answers -- not a guess:
-//   3456 GET /teamclaude/status -> JSON with an "activity" key (loopback
-//        callers skip TeamClaude's API-key gate -- see its src/server.js).
-//        (GET /health is NOT a local route on this proxy -- an unknown path
-//        falls through to being relayed straight to the real
-//        api.anthropic.com upstream and comes back as *its* 404 page, which
-//        would misclassify a legitimate TeamClaude as "foreign".)
-//   3457 GET /            -> HTML whose <title> contains "TeamClaude 대시보드".
-//   3458 GET /api/health  -> JSON with about.name === 'IRIS' (Face daemon).
-//   3460 GET /api/health  -> JSON with name === 'iris-installer' (this app).
-// The response body is inspected only for these markers and is never stored
-// in `recorded`/`info` -- 3456's /teamclaude/status body can contain a
-// signed-in account's email, which must not be written to the receipt.
+// Only inspect the live IRIS services used by the new installer.
 const PORT_PROBES = [
-  {
-    port: 3456,
-    path: '/teamclaude/status',
-    match: (body) => {
-      try {
-        const j = JSON.parse(body);
-        return j !== null && typeof j === 'object' && ('activity' in j || 'accounts' in j);
-      } catch {
-        return false;
-      }
-    },
-  },
-  {
-    port: 3457,
-    path: '/',
-    match: (body) => typeof body === 'string' && body.includes('TeamClaude'),
-  },
   {
     port: 3458,
     path: '/api/health',

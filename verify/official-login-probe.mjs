@@ -54,7 +54,7 @@ export async function probeOfficial({ repo, lock, judge }) {
       { cwd:repo, windowsHide:true, timeout:90000, env:{ ...env, IRIS_FACE_SOURCE:face }, encoding:'utf8' });
     const ok = fixture.status === 0 && /pass\s+1\b/.test(fixture.stdout) && /skipped\s+0\b/.test(fixture.stdout);
     judge('설치 화면에서 로그인하고 다시 확인하는 절차', ok, '두 서비스의 모의 계정 사용');
-    judge('자동 전환 및 1년 열쇠 부품 제외', ['teamclaude','manage','dash','iris-auth'].every(p => !lock.parts[p]), '부품 목록 대조');
+    judge('자동 전환, 닥터 및 장기 로그인 부품 제외', ['teamclaude','manage','dash','iris-auth','iris-doctor'].every(p=>!lock.parts[p]),'부품 목록 대조');
     console.log('실제 계정의 로그인 승인과 대화 재개는 이 검사에 포함하지 않습니다.');
   } finally {
     await isolated.close();

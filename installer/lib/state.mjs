@@ -28,7 +28,7 @@ export const SETUP_STAGES = [
 
 // docs/설계-v2.md 7절 (조각 ⑥). `document-skills` 는 Claude 구독을 골랐을 때만
 // 들르는 칸이다(허가서상 내려받기 부품 — 설계-v2 13절).
-export const ONLINE_STAGES = ['net', 'claude', 'document-skills', 'login', 'relay'];
+export const ONLINE_STAGES = ['net','claude','document-skills','login','verify'];
 
 export function initialSetup() {
   return {
@@ -47,7 +47,7 @@ export function initialOnline() {
     claude: { state: 'skipped', source: null, code: null },
     documentSkills: { state: 'skipped', code: null },
     logins: {},
-    relay: { state: 'pending', accounts: 0 },
+    verification: { state:'pending', accounts:0 },
   };
 }
 
@@ -102,6 +102,19 @@ export function normalizeState(state, { zipRoot, nodeDir, packageVersion }) {
   const merged = { ...base, ...state, zipRoot, nodeDir, packageVersion };
   merged.setup = mergeSetup(state?.setup);
   merged.online = { ...initialOnline(), ...(state?.online ?? {}) };
+  const online=merged.online;
+  const old = online.stage==='relay' || online.relay!=null || online.longKey!=null;
+  delete online.relay;
+  delete online.longKey;
+  delete online.claudeLongKey;
+  if(old || online.verification?.state==='running'){
+    online.verification=initialOnline().verification;
+    if(online.stage==='relay'||online.stage==='verify')online.stage='login';
+    if(old)online.logins={};
+    for(const name of merged.choice?.subscriptions??[]){
+      if(!online.logins?.[name])(online.logins??={})[name]={state:'waiting',cli:'pending',reason:null};
+    }
+  }
   return merged;
 }
 

@@ -461,8 +461,6 @@ test('checkPorts: closed port -> free, never a blocker', async () => {
 
 test('checkPorts: open + IRIS-shaped response -> iris, never a blocker', async () => {
   const bodies = {
-    3456: JSON.stringify({ activity: { instanceId: 'x' } }),
-    3457: '<html><head><title>TeamClaude 대시보드</title></head></html>',
     3458: JSON.stringify({ ok: true, about: { name: 'IRIS' } }),
     3460: JSON.stringify({ ok: true, name: 'iris-installer' }),
   };
@@ -483,10 +481,10 @@ test('checkPorts: open + unrecognized response -> foreign -> blocker per port', 
     fetchFn: async () => ({ status: 200, text: async () => 'some other program' }),
   });
   assert.ok(r.ports.every((p) => p.state === 'foreign'));
-  assert.equal(r.foreign.length, 4);
+  assert.equal(r.foreign.length, 2);
 
   const p = await precheck({ timeoutMs: 1000, deps: { probeOpenFn: async () => true, fetchFn: async () => ({ status: 200, text: async () => 'nope' }) } });
-  for (const port of [3456, 3457, 3458, 3460]) {
+  for (const port of [3458, 3460]) {
     assert.ok(p.blockers.find((b) => b.id === `port-${port}`), `expected a blocker for port ${port}`);
   }
 });
@@ -504,20 +502,20 @@ test('checkPorts: open but HTTP probe throws -> foreign (conservative), never th
 test('checkPorts: one port\'s probeOpenFn throws -> that port is "unknown", the other three still resolve, never a blocker', async () => {
   const r = await checkPorts(1000, {
     probeOpenFn: async (port) => {
-      if (port === 3457) { const e = new Error('boom'); e.code = 'EWEIRD'; throw e; }
+      if (port === 3458) { const e = new Error('boom'); e.code = 'EWEIRD'; throw e; }
       return false; // the other three: closed -> free
     },
     fetchFn: async () => ({ status: 200, text: async () => '' }),
   });
-  assert.equal(r.ports.length, 4, 'all four ports must still be present');
-  const bad = r.ports.find((p) => p.port === 3457);
+  assert.equal(r.ports.length, 2, 'both ports must still be present');
+  const bad = r.ports.find((p) => p.port === 3458);
   assert.equal(bad.state, 'unknown');
   assert.equal(bad.detail, 'EWEIRD');
-  assert.ok(r.ports.filter((p) => p.port !== 3457).every((p) => p.state === 'free'));
+  assert.ok(r.ports.filter((p) => p.port !== 3458).every((p) => p.state === 'free'));
   assert.equal(r.foreign.length, 0, '"unknown" must not count as foreign / must not block');
 
-  const p = await precheck({ timeoutMs: 1000, deps: { probeOpenFn: async (port) => { if (port === 3457) throw new Error('boom'); return false; }, fetchFn: async () => ({ status: 200, text: async () => '' }) } });
-  assert.ok(!p.blockers.find((b) => b.id === 'port-3457'), 'an unknown-state port must never be a blocker');
+  const p = await precheck({ timeoutMs: 1000, deps: { probeOpenFn: async (port) => { if (port === 3458) throw new Error('boom'); return false; }, fetchFn: async () => ({ status: 200, text: async () => '' }) } });
+  assert.ok(!p.blockers.find((b) => b.id === 'port-3458'), 'an unknown-state port must never be a blocker');
 });
 
 // ---------------------------------------------------------------------------

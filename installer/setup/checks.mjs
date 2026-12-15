@@ -19,10 +19,8 @@ import nodeFs from 'node:fs';
 import nodePath from 'node:path';
 import { spawn as nodeSpawn } from 'node:child_process';
 import { StageError } from '../lib/errors.mjs';
-import { readUserEnv } from '../lib/userpath.mjs';
-import { usesOfficial, installedMode } from '../lib/official-gate.mjs';
+import { installedMode } from '../lib/official-gate.mjs';
 import { shimsDir,agentShim } from '../lib/shims.mjs';
-import { CODEX_STALE_PROXY_KEYS, CODEX_PROVIDER_ID, CODEX_RELAY_BASE_URL } from '../lib/shims.mjs';
 import { SETUP_STAGE_IDS, receiptPath } from '../lib/receipt.mjs';
 import { writeHandoff, copyInstallerProgram } from './handoff.mjs';
 import { writeReport, writeDiagnostics, reportPath, diagnosticsPath } from './report.mjs';
@@ -75,25 +73,16 @@ export const HANCOM_KEYS = Object.freeze([
 // 아니라 root 이름에서 매번 도출한다(기본값 "IRIS.lnk"도 함께 허용해
 // 실제 설치본과의 회귀를 막는다). T09b.
 export function allowedDesktopFiles(root) {
-  const names = [`${path.basename(root)}.lnk`, 'IRIS.lnk', 'desktop.ini', ...allowedDoctorShortcuts(root)];
+  const names = [`${path.basename(root)}.lnk`, 'IRIS.lnk', 'desktop.ini'];
   return Object.freeze([...new Set(names)]);
 }
 
-// 2.0.66: 「IRIS Doctor」 바로가기 — IRIS 가 먹통일 때 여는 복구 도구의 입구라 바깥에 둔다(실행기 단계 ③-2,
-// installer/lib/handoff.mjs writeDoctorShortcut). 이름은 「IRIS」 바로가기와 같은 규칙(`<영혼 이름> Doctor.lnk`)이고,
-// 놓이는 자리는 **둘뿐**이다: 이 사용자의 바탕화면 바로 아래와 시작 메뉴 프로그램 폴더 바로 아래.
-// "폴더 밖 쓰기" 감사는 그 **정확한 두 경로**만 허용한다 — 시작 메뉴 폴더 전체나, 이름만 같은 다른 자리의 파일은 허용하지 않는다.
-export function allowedDoctorShortcuts(root) {
-  return Object.freeze([...new Set([`${path.basename(root)} Doctor.lnk`, 'IRIS Doctor.lnk'])]);
-}
-
-// 훅으로 등록되는 스크립트(설계-v2 6-3 검사 4 "훅 스크립트 3개" + 2.0.65 로그인 열쇠 알림 `status.mjs`).
+// 세션 준비에 필요한 프로그램과 안전 점검 파일.
 export const HOOK_FILES = Object.freeze([
   { rel: ['_agent', 'claude', 'scripts', 'block-blanket-kill.ps1'], kind: 'ps1' },
   { rel: ['_agent', 'claude', 'scripts', 'guard-iris-path.py'], kind: 'py' },
   { rel: ['_ontology', 'check_fresh.py'], kind: 'py' },
-  // 세션 시작 때 동봉 node 로 부른다(adapters.mjs claudeHookGroups). 실행하지 않고 문법만 본다(`node --check`).
-  { rel: ['_agent', 'shared', 'tools', 'iris-auth', 'status.mjs'], kind: 'mjs', legacyOnly:true },
+  {rel:['_agent','shared','tools','face','daemon','official-tool.mjs'],kind:'mjs'},
 ]);
 
 // ---------------------------------------------------------------------------
@@ -458,9 +447,7 @@ export async function checkHooks(ctx) {
   const python = resolveExe(ctx, 'python').path;
   const node = resolveExe(ctx, 'node').path;
   const results = [];
-  const files=usesOfficial(ctx)
-    ? [...HOOK_FILES.filter(s=>!s.legacyOnly),{rel:['_agent','shared','tools','face','daemon','official-tool.mjs'],kind:'mjs'}]
-    : HOOK_FILES;
+  const files=HOOK_FILES;
   for (const spec of files) {
     const file = path.join(root, ...spec.rel);
     const name = spec.rel[spec.rel.length - 1];
@@ -563,17 +550,6 @@ export async function resolveDesktopDir(ctx, { desktopDir = null } = {}) {
   return line || null;
 }
 
-// 시작 메뉴의 프로그램 폴더(2.0.66 — 「IRIS Doctor」 바로가기가 놓이는 둘째 자리). 실행기 단계가 바로가기를 만들 때 묻는 것과
-// 같은 물음을 윈도우에 한다. 답을 못 받으면 그 폴더의 기본 자리(%APPDATA% 아래)로 본다.
-export async function resolveStartMenuDir(ctx, { startMenuDir = null } = {}) {
-  if (startMenuDir) return startMenuDir;
-  if (ctx.startMenuDir) return ctx.startMenuDir;
-  const res = await runExe(ctx, 'powershell', ['-NoProfile', '-Command', "[Environment]::GetFolderPath('Programs')"], { timeoutMs: SYNTAX_TIMEOUT_MS });
-  const line = String(res.out ?? '').trim().split(/\r?\n/)[0] ?? '';
-  if (line && path.isAbsolute(line)) return line;
-  const appData = ctx.env?.APPDATA ?? process.env.APPDATA ?? '';
-  return appData ? path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs') : null;
-}
 
 // 설치가 시작된 시각. 이 시각보다 **새로운** 바탕화면 파일만 우리가 만들었을
 // 수 있는 것이다(그 전 파일은 원래 그 사람 것).
@@ -668,55 +644,18 @@ export async function checkDesktop(ctx, opts = {}) {
     return h ? path.resolve(h).toLowerCase() : null;
   })();
   const dirLower = dir ? path.resolve(dir).toLowerCase() : null;
-  // 「IRIS」 바로가기(와 desktop.ini)의 규칙은 2.0.65 그대로다 — Doctor 바로가기 이름은 이 느슨한 규칙에 넣지 않는다.
-  const doctorNames = allowedDoctorShortcuts(root).map((n) => n.toLowerCase());
-  const launcherNames = allowed.map((a) => a.toLowerCase()).filter((a) => !doctorNames.includes(a));
+  const launcherNames = allowed.map((a) => a.toLowerCase());
   const isAllowedShortcut = (abs) => {
     const lower = abs.toLowerCase();
     if (!launcherNames.includes(path.basename(abs).toLowerCase())) return false;
     if (dirLower && lower.startsWith(dirLower)) return true;
     return Boolean(homeLower && lower.startsWith(homeLower) && /[\\/]desktop[\\/]/i.test(abs));
   };
-  // 「IRIS Doctor」 바로가기(2.0.66)는 **정확한 두 경로**만: <이 사용자의 바탕화면>\<이름> 과 <시작 메뉴 프로그램 폴더>\<이름>.
-  // 그 폴더의 하위 폴더 · 다른 사용자 · 이름만 같은 다른 자리는 여전히 "폴더 밖 쓰기"다.
-  // (2.0.69 부터 설치기는 시작 메뉴에만 만든다. 바탕화면 쪽 허용은 2.0.66 ~ 2.0.68 이 만든 것이 남은 PC 를 위해 그대로 둔다 —
-  //  빼면 그 PC 의 업데이트가 이 검사에서 멈춘다. tests/setup-checks.test.mjs 의 2.0.69 묶음이 묶는다.)
-  // 바탕화면 폴더를 찾지 못한 PC(느린 파워셸)에서의 대비도 **한 경로와의 완전 일치**다: <이 사용자 프로필>\Desktop 바로 아래.
-  // (프로필 아래 어느 깊이든 이름이 Desktop 인 폴더를 받아 주면 `…\backup\Desktop\IRIS Doctor.lnk` 도 통과한다 — 2026-11-28 코드 검토 지적.
-  //  「IRIS」 바로가기의 느슨한 규칙은 2.0.65 그대로 두고, Doctor 것만 좁게 둔다.)
-  // 시작 메뉴 폴더는 그 이름의 기록을 실제로 만났을 때에만 윈도우에 묻는다(없으면 파워셸을 한 번 덜 띄운다).
-  // 다만 바탕화면이 옮겨진 PC(OneDrive 등)에서 조회까지 실패하면 그 한 경로로는 정상 설치가 멈춘다. 그래서 대비 경로를 하나 더 둔다:
-  // 실행기 단계가 **같은 물음으로** 만들어 기록한 「IRIS」 바로가기가 놓인 바로 그 폴더(그 기록이 2.0.65 의 규칙으로 허용될 때만).
-  // 두 바로가기는 같은 폴더에 놓이므로 이것도 "한 폴더와의 완전 일치"다 — 이름이 Desktop 인 아무 폴더가 아니다.
-  // 허용은 둘을 구별해 읽는다(2026-11-28 두 번째 코드 검토 1-3):
-  //   ⓐ 윈도우가 알려 준 자리 — 바탕화면 조회(dirLower) · 시작 메뉴 조회(programsLower)의 답과 완전 일치. 평소의 허용은 이것뿐이다.
-  //   ⓑ 기록을 믿는 대비 자리 — 바탕화면 조회가 실패했을 때만: <프로필>\Desktop 과, 기록된 「IRIS」 바로가기의 폴더.
-  //      ⓑ의 둘째는 2.0.65 의 느슨한 규칙(isAllowedShortcut)이 받아 준 기록에 기댄다: 기록 자체가 `…\backup\Desktop\IRIS.lnk` 였다면
-  //      그 옆의 Doctor 바로가기도 허용된다. "윈도우가 확인한 자리"가 아니라 "설치기가 전에 적은 자리"다.
-  let programsLower;
-  const fallbackDesktops = [];
-  if (homeLower) fallbackDesktops.push(path.join(homeLower, 'desktop'));
-  const irisLnkRecorded = ctx.receipt?.setup?.relay?.recorded?.desktopShortcut?.path;
-  if (typeof irisLnkRecorded === 'string' && path.isAbsolute(irisLnkRecorded) && isAllowedShortcut(path.resolve(irisLnkRecorded))) {
-    fallbackDesktops.push(path.dirname(path.resolve(irisLnkRecorded)).toLowerCase());
-  }
-  const isDoctorShortcut = async (abs) => {
-    if (!doctorNames.includes(path.basename(abs).toLowerCase())) return false;
-    const parent = path.dirname(abs).toLowerCase();
-    if (dirLower ? parent === dirLower : fallbackDesktops.includes(parent)) return true;
-    if (programsLower === undefined) {
-      let found = null;
-      try { found = await resolveStartMenuDir(ctx, opts); } catch { found = null; }
-      programsLower = found ? path.resolve(found).toLowerCase() : null;
-    }
-    return programsLower !== null && parent === programsLower;
-  };
   const seenOutside = new Set();
   for (const stageId of SETUP_STAGE_IDS) {
     for (const p of recordedPaths(ctx.receipt?.setup?.[stageId]?.recorded)) {
       const abs = path.isAbsolute(p) ? path.resolve(p) : path.resolve(root, p);
       if (abs.toLowerCase().startsWith(rootLower) || fromPackage(abs) || isAllowedShortcut(abs)) continue;
-      if (await isDoctorShortcut(abs)) continue;
       const key = `${stageId}:${abs.toLowerCase()}`;
       if (seenOutside.has(key)) continue;
       seenOutside.add(key);
@@ -897,38 +836,7 @@ export function checkStructure(ctx) {
   return item('structure', 11, '작업 폴더 충돌 없음', 'pass', '요청한 작업 폴더를 전부 만들었거나 이미 있었습니다.');
 }
 
-// ---------------------------------------------------------------------------
-// 12. 중계기 경유 — 클로드 세션이 정말 TeamClaude(3456)를 거치는가
-// ---------------------------------------------------------------------------
-//
-// 2026-09-18 네 번째 실제 PC: 설치는 11/11 통과, 대시보드에 계정도 보이는데 세션을
-// 써도 활동이 0 — 중계기에는 ChatGPT/코덱스 계정만 있었고 클로드 세션은 자기
-// 로그인 계정으로 직행했다. 검사 1~11 은 "부품이 있는가"만 보고 **길이 이어졌는가**는
-// 아무도 보지 않았다. 이 검사는 네 곳의 배선과 실제 요청 한 건으로 그 길을 잰다.
-//
-//   ⓐ 배선 4곳: 영수증 env · 사용자 환경변수(HKCU) · claude.cmd 심 · 소환하기.cmd 가
-//      전부 RELAY_BASE_URL 을 가리킨다(하나라도 다르면 그 길로 연 세션은 직행한다).
-//   ⓑ 중계기 응답 + 공급자별 계정 수(/teamclaude/status 의 provider).
-//   ⓒ 클로드 계정 0 이면: 중계기는 클로드 요청을 합성 429 로 막는다(직행시키지 않는다).
-//      그러니 "클로드 세션이 되는데 대시보드에 안 뜬다"는 ⓐ 가 새는 것이다.
-//   ⓓ 살아 있는 요청 1건: 중계기로 max_tokens 1 짜리 메시지를 보내 200 이 오면
-//      "심 → 중계기 → 계정 → 업스트림" 이 실제로 이어진 것(대시보드 활동에도 찍힌다).
-//      토큰 자리에는 가짜 값을 둔다 — 중계기가 계정 토큰을 넣지 않으면 401 이 돌아와
-//      그 자체가 증거가 된다. 클로드 계정이 없으면 ⓓ 는 건너뛴다.
-export const RELAY_ROUTE_URL = 'http://127.0.0.1:3456';
-export const RELAY_PROBE_MODEL = 'claude-haiku-4-5-20251001';
-
-function accountsByProvider(status) {
-  const out = { anthropic: 0, codex: 0, other: 0 };
-  for (const a of Array.isArray(status?.accounts) ? status.accounts : []) {
-    const p = String(a?.provider ?? '').toLowerCase();
-    if (p === 'anthropic' || p === 'claude') out.anthropic += 1;
-    else if (p === 'codex' || p === 'openai') out.codex += 1;
-    else out.other += 1;
-  }
-  return out;
-}
-
+// 검사 이름은 이전에 기록한 보고서와 비교할 때도 사용한다.
 export function checkOfficial(ctx,agent){
   const fs=fsOf(ctx), root=ctx.root;
   const codex=agent==='codex',id=codex?'relayCodex':'relay',no=codex?13:12;
@@ -947,246 +855,13 @@ export function checkOfficial(ctx,agent){
   if(!pending||fs.existsSync(shim)){
     let actual='';
     try{actual=fs.readFileSync(shim,'utf8');}catch{}
-    if(actual!==agentShim(agent,{official:true}))errors.push('명령 실행 설정을 확인해 주세요.');
+    if(actual!==agentShim(agent))errors.push('명령 실행 설정을 확인해 주세요.');
   }
   const status=errors.length?'fail':pending?'pending':'pass';
   return item(id,no,label,status,errors.join(' ')||(pending?'클로드 프로그램을 받으면 다시 확인합니다.':'공식 프로그램으로 로그인하도록 설정했습니다.'),{official:true});
 }
-export async function checkRelayRoute(ctx, {
-  // IRIS_INSTALLER_OFFLINE=1(연습·검사 실행)에서는 127.0.0.1:3456 도 두드리지 않는다 — 이 개발 PC 처럼 진짜
-  // 중계기가 살아 있으면 연습용 루트의 검사가 남의 중계기를 재고 CA 를 만들라 해서 '실패'로 굴렀다(2.0.31,
-  // verify/upgrade.mjs 도입 때 실측). 진짜 설치에서는 그대로(중계기가 없으면 pending, ⑦ 뒤 재측정).
-  fetchImpl = process.env.IRIS_INSTALLER_OFFLINE === '1' ? null : (ctx?.fetch ?? globalThis.fetch),
-  readUserEnvFn = ctx?.readUserEnv ?? readUserEnv,
-  baseUrl = RELAY_ROUTE_URL,
-  timeoutMs = 4000,
-  probeTimeoutMs = 25000,
-} = {}) {
-  if(usesOfficial(ctx))return checkOfficial(ctx,'claude');
-  const fs = fsOf(ctx);
-  const root = ctx.root;
-  const problems = [];
-  const notes = [];
-  const wiring = {};
-
-  // ⓐ 배선
-  const receiptUrl = ctx.receipt?.env?.ANTHROPIC_BASE_URL ?? null;
-  wiring.receipt = receiptUrl;
-  if (receiptUrl !== baseUrl) problems.push(`영수증 env.ANTHROPIC_BASE_URL=${receiptUrl ?? '없음'}`);
-
-  const readText = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
-  const setLine = `ANTHROPIC_BASE_URL=${baseUrl}`;
-  const shim = readText(shimPath(root, 'claude.cmd'));
-  // 신규 설치의 ⑥ 시점에는 claude.cmd 심이 **아직 없는 게 정상**이다: claude CLI 는 ⑦(온라인)에서
-  // 내려받고, env 단계는 그때까지 심을 미루며 receipt 에 claudeShim.written=false 로 적는다
-  // (2026-09-18 다섯 번째 실제 PC: 2.0.17 신규 설치가 이 검사의 「심이 없음」으로 ⑥ 에서 막힘 —
-  // 2.0.16 부터 모든 신규 설치가 그랬고, 업데이트 설치만 옛 심이 있어 지나갔다). 미룬 심은 대기.
-  const claudeShimDeferred = [ctx.receipt?.setup?.env?.recorded, ctx.receipt?.setup?.unpack?.recorded]
-    .some((r) => r?.claudeShim?.written === false);
-  const claudeCliPresent = (() => { try { return fs.existsSync(path.join(root, '_agent', 'shared', 'tools', 'claude', 'claude.cmd')); } catch { return false; } })();
-  if (shim == null) {
-    if (claudeShimDeferred || !claudeCliPresent) {
-      wiring.shim = 'deferred';
-      notes.push('claude.cmd 심은 ⑦ 계정 연결에서 claude 를 내려받은 뒤 만들어집니다 — 그때 다시 잽니다');
-    } else {
-      wiring.shim = null;
-      problems.push('claude.cmd 심이 없음');
-    }
-  } else {
-    wiring.shim = shim.includes(setLine);
-    if (!shim.includes(setLine)) problems.push('claude.cmd 심에 중계기 주소가 없음');
-  }
-
-  const summon = readText(path.join(root, '소환하기.cmd'));
-  wiring.summon = summon == null ? null : summon.includes(setLine);
-  if (summon == null) problems.push('소환하기.cmd 가 없음');
-  else if (!summon.includes(setLine)) problems.push('소환하기.cmd 에 중계기 주소가 없음');
-
-  if (ctx.receipt?.env?.applied === false) {
-    wiring.userEnv = 'skipped';
-    notes.push('사용자 환경변수는 연습(no-user-env)이라 기록만');
-  } else {
-    let hk = null;
-    try {
-      const r = await readUserEnvFn('ANTHROPIC_BASE_URL');   // userpath.readUserEnv → { exists, type, value }
-      hk = r && typeof r === 'object' ? (r.exists ? r.value : null) : (typeof r === 'string' ? r : null);
-    } catch { hk = null; }
-    wiring.userEnv = hk;
-    if (hk !== baseUrl) problems.push(`사용자 환경변수 ANTHROPIC_BASE_URL=${hk ?? '없음'}`);
-  }
-
-  // ⓑ 중계기 + 계정
-  let relay = { up: false, status: null, accounts: null };
-  if (typeof fetchImpl === 'function') {
-    try {
-      const ac = new AbortController();
-      const t = setTimeout(() => ac.abort(), timeoutMs);
-      const r = await fetchImpl(`${baseUrl}/teamclaude/status`, { signal: ac.signal });
-      clearTimeout(t);
-      const j = r.ok ? await r.json().catch(() => null) : null;
-      relay = { up: r.ok && j && typeof j === 'object', status: r.status, accounts: j ? accountsByProvider(j) : null };
-    } catch {
-      relay = { up: false, status: null, accounts: null };
-    }
-  }
-
-  const wantsClaude = Array.isArray(ctx.choice?.subscriptions) ? ctx.choice.subscriptions.includes('claude') : true;
-  let probe = null;
-  if (!relay.up) {
-    notes.push('중계기가 응답하지 않음(⑦ 계정 연결 뒤 시작됨) — 살아 있는 요청은 다음에');
-  } else if (relay.accounts.anthropic === 0) {
-    const s = `중계기에 클로드 계정 0개(코덱스 ${relay.accounts.codex}개) — 클로드 세션은 중계기가 429 로 막으므로 대시보드에 클로드 활동이 없는 게 정상입니다. 클로드 계정을 쓰려면 IRIS 창 ⑦ 계정 연결에서 claude.ai 로그인을 추가하세요`;
-    if (wantsClaude) problems.push(s); else notes.push(s);
-  } else {
-    // ⓓ 살아 있는 요청
-    try {
-      const ac = new AbortController();
-      const t = setTimeout(() => ac.abort(), probeTimeoutMs);
-      const r = await fetchImpl(`${baseUrl}/v1/messages`, {
-        method: 'POST',
-        signal: ac.signal,
-        headers: {
-          'content-type': 'application/json',
-          'anthropic-version': '2023-06-01',
-          authorization: 'Bearer iris-route-check',
-        },
-        body: JSON.stringify({ model: RELAY_PROBE_MODEL, max_tokens: 1, messages: [{ role: 'user', content: 'ping' }] }),
-      });
-      clearTimeout(t);
-      const text = await r.text().catch(() => '');
-      let msg = '';
-      try { msg = JSON.parse(text)?.error?.message ?? ''; } catch { msg = text.slice(0, 160); }
-      probe = { status: r.status, ok: r.ok, message: String(msg).slice(0, 200) };
-    } catch (e) {
-      probe = { status: null, ok: false, message: String(e?.message ?? e).slice(0, 200) };
-    }
-    if (!probe.ok) {
-      const why = probe.status === 401 ? '중계기가 계정 토큰을 넣지 않고 그대로 넘겼습니다(401)'
-        : probe.status === 429 ? `중계기가 요청을 막았습니다(429: ${probe.message})`
-        : probe.status ? `업스트림 응답 ${probe.status}: ${probe.message}`
-        : `요청이 끝나지 않았습니다: ${probe.message}`;
-      problems.push(`살아 있는 요청 실패 — ${why}`);
-    }
-  }
-
-  // 코덱스만 고른 설치는 클로드 계정 0 이 정상이다 — 배선이 맞고 중계기가 살아 있으면
-  // 통과(설계 A' 2026-09-18). 클로드도 고른 설치에서 계정 0 은 위에서 이미 problems.
-  const status = problems.length ? 'fail' : (relay.up ? 'pass' : 'pending');
-  const detailParts = [];
-  detailParts.push(problems.length ? `배선·경유 문제 ${problems.length}건: ${problems.join(' / ')}` : '배선 4곳 모두 중계기(3456)를 가리킴');
-  if (relay.up) detailParts.push(`중계기 응답 OK(클로드 ${relay.accounts.anthropic}·코덱스 ${relay.accounts.codex})`);
-  if (probe?.ok) detailParts.push(`살아 있는 요청 1건 통과(${RELAY_PROBE_MODEL}, ${probe.status}) — 대시보드 활동에 찍힘`);
-  if (notes.length) detailParts.push(notes.join(' · '));
-  return item('relay', 12, '중계기 경유(클로드 세션 → IRIS Gate)', status, detailParts.join(' · '), { wiring, relay, probe });
-}
-
-// ---------------------------------------------------------------------------
-// 13. 중계기 경유(코덱스) — 코덱스 세션이 TeamClaude 를 거치는가
-// ---------------------------------------------------------------------------
-//
-// 2.0.49(2026-10-27, 설계 A' 를 대체): 코덱스는 config.toml 의 provider `iris`
-// (base_url = 중계기 `/backend-api/codex`, 웹소켓 끔)로 중계기를 거치고, 코덱스 심에는
-// 프록시 줄(HTTPS_PROXY·SSL_CERT_FILE)을 두지 않는다. 가로채기 방식은 웹소켓·작업공간
-// 확인 요청을 Anthropic 으로 넘겨 "Reconnecting 1/5~5/5" 와 0.163+ 의 연결 실패를 냈다
-// (사연 = lib/shims.mjs CODEX_PROVIDER_* 주석).
-//
-//   ⓐ 배선: config.toml 최상위 model_provider = "iris" + [model_providers.iris] 의
-//      base_url 이 중계기 · supports_websockets = false · 심에 옛 프록시 줄이 없음.
-//   ⓑ 중계기 응답 + 코덱스 계정 수(/teamclaude/status).
-//   코덱스 계정 0 이면: 코덱스를 골랐으면 실패(⑦ 에서 ChatGPT 로그인), 아니면 기록만.
-//   코덱스를 고르지 않은 설치는 "해당 없음" 으로 통과.
-
-/** 아주 작은 TOML 읽기 — 최상위 문자열 키 하나, 또는 `[표]` 안의 키 하나의 값(따옴표·true/false 그대로 풀기). */
-function tomlTopValue(text, key) {
-  const first = text.search(/^\s*\[/m);
-  const top = first === -1 ? text : text.slice(0, first);
-  const m = new RegExp(`^\\s*${key}\\s*=\\s*(.+?)\\s*$`, 'm').exec(top);
-  return m ? m[1].replace(/^"(.*)"$/, '$1') : null;
-}
-function tomlTableValue(text, table, key) {
-  const esc = table.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const h = new RegExp(`^\\s*\\[${esc}\\]\\s*$`, 'm').exec(text);
-  if (!h) return undefined;
-  const after = text.slice(h.index + h[0].length);
-  const next = after.search(/^\s*\[/m);
-  const body = next === -1 ? after : after.slice(0, next);
-  const m = new RegExp(`^\\s*${key}\\s*=\\s*(.+?)\\s*$`, 'm').exec(body);
-  return m ? m[1].replace(/^"(.*)"$/, '$1') : null;
-}
-
-export async function checkRelayCodex(ctx, {
-  // 검사 12 와 같은 이유(IRIS_INSTALLER_OFFLINE=1 이면 살아 있는 중계기를 두드리지 않는다, 2.0.31).
-  fetchImpl = process.env.IRIS_INSTALLER_OFFLINE === '1' ? null : (ctx?.fetch ?? globalThis.fetch),
-  baseUrl = RELAY_ROUTE_URL,
-  timeoutMs = 4000,
-} = {}) {
-  const fs = fsOf(ctx);
-  const root = ctx.root;
-  const problems = [];
-  const notes = [];
-  if(usesOfficial(ctx))return checkOfficial(ctx,'codex');
-  // 구독 선택값은 UI·server 가 'chatgpt' 로 넘긴다(install.mjs activeAgents 도 'chatgpt'); 'codex' 도 받아 둔다.
-  const wantsCodex = Array.isArray(ctx.choice?.subscriptions)
-    ? ctx.choice.subscriptions.some((s) => s === 'codex' || s === 'chatgpt') : false;
-  const readText = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
-
-  if (!wantsCodex) {
-    return item('relayCodex', 13, '중계기 경유(코덱스 세션 → IRIS Gate)', 'pass',
-      'ChatGPT 구독을 고르지 않은 설치라 이번에는 재지 않음(코덱스 명령은 깔려 있음). 나중에 대시보드에서 ChatGPT 계정을 추가하면 IRIS 창에서 바로 씁니다.',
-      { wiring: { shim: null, provider: null }, relay: null, skipped: 'no-codex' });
-  }
-
-  // ⓐ 배선
-  const wiring = {};
-  const shim = readText(shimPath(root, 'codex.cmd'));
-  if (shim == null) { wiring.shim = null; problems.push('codex.cmd 심이 없음'); }
-  else {
-    const stale = CODEX_STALE_PROXY_KEYS.filter((k) => new RegExp(`^\\s*set\\s+"?${k}=`, 'mi').test(shim));
-    wiring.shim = stale.length === 0;
-    if (stale.length) problems.push(`codex.cmd 심에 옛 가로채기 줄(${stale.join(', ')})이 남아 있음 — 코덱스가 연결을 5번 다시 시도하거나 실패합니다`);
-  }
-  const toml = readText(path.join(root, '_agent', 'codex', 'config.toml'));
-  if (toml == null) { wiring.provider = null; problems.push('코덱스 config.toml 이 없음'); }
-  else {
-    const chosen = tomlTopValue(toml, 'model_provider');
-    const base = tomlTableValue(toml, `model_providers.${CODEX_PROVIDER_ID}`, 'base_url');
-    const ws = tomlTableValue(toml, `model_providers.${CODEX_PROVIDER_ID}`, 'supports_websockets');
-    wiring.provider = chosen === CODEX_PROVIDER_ID && base === CODEX_RELAY_BASE_URL && ws === 'false';
-    if (chosen !== CODEX_PROVIDER_ID) problems.push(`config.toml 의 model_provider 가 "${CODEX_PROVIDER_ID}" 가 아님(${chosen == null ? '없음' : `"${chosen}"`}) — 코덱스가 중계기를 거치지 않습니다`);
-    else if (base === undefined) problems.push(`config.toml 에 [model_providers.${CODEX_PROVIDER_ID}] 표가 없음`);
-    else {
-      if (base !== CODEX_RELAY_BASE_URL) problems.push(`[model_providers.${CODEX_PROVIDER_ID}] base_url 이 중계기(${CODEX_RELAY_BASE_URL})가 아님(${base ?? '없음'})`);
-      if (ws !== 'false') problems.push(`[model_providers.${CODEX_PROVIDER_ID}] supports_websockets = false 가 아님 — 새 세션마다 재연결 5번`);
-    }
-  }
-
-  // ⓑ 중계기 + 계정
-  let relay = { up: false, status: null, accounts: null };
-  if (typeof fetchImpl === 'function') {
-    try {
-      const ac = new AbortController();
-      const t = setTimeout(() => ac.abort(), timeoutMs);
-      const r = await fetchImpl(`${baseUrl}/teamclaude/status`, { signal: ac.signal });
-      clearTimeout(t);
-      const j = r.ok ? await r.json().catch(() => null) : null;
-      relay = { up: r.ok && j && typeof j === 'object', status: r.status, accounts: j ? accountsByProvider(j) : null };
-    } catch {
-      relay = { up: false, status: null, accounts: null };
-    }
-  }
-  if (!relay.up) notes.push('중계기가 응답하지 않음(⑦ 계정 연결 뒤 시작됨) — 계정 수는 다음에');
-  else if (relay.accounts.codex === 0) {
-    problems.push(`중계기에 코덱스 계정 0개(클로드 ${relay.accounts.anthropic}개) — 코덱스 세션은 중계기가 429 로 막습니다. IRIS 창 ⑦ 계정 연결에서 ChatGPT 로그인을 추가하세요`);
-  }
-
-  const status = problems.length ? 'fail' : (relay.up ? 'pass' : 'pending');
-  const detailParts = [];
-  detailParts.push(problems.length ? `배선·경유 문제 ${problems.length}건: ${problems.join(' / ')}` : `코덱스 = 중계기 주소 직접 지정(${CODEX_RELAY_BASE_URL}) · 웹소켓 끔 · 심에 가로채기 줄 없음`);
-  if (relay.up) detailParts.push(`중계기 응답 OK(코덱스 ${relay.accounts.codex}·클로드 ${relay.accounts.anthropic})`);
-  if (notes.length) detailParts.push(notes.join(' · '));
-  return item('relayCodex', 13, '중계기 경유(코덱스 세션 → IRIS Gate)', status, detailParts.join(' · '), { wiring, relay });
-}
-
+export const checkRelayRoute = ctx => checkOfficial(ctx,'claude');
+export const checkRelayCodex = ctx => checkOfficial(ctx,'codex');
 // ---------------------------------------------------------------------------
 // 전체 검사
 // ---------------------------------------------------------------------------

@@ -6,8 +6,7 @@
 //          파일 없음 · 읽기 실패 · 깨진 JSON · 객체가 아님(배열 포함) · 그 키가 없음 · 다른 값 = 잠김.
 //          맨 앞의 파일 머리표(BOM) 하나는 벗기고 읽는다. 모르는 키가 함께 있어도 판정은 같다.
 //          비밀이 아니라 스위치다(보안 장치가 아니다).
-// 규칙의 짝  IRIS 창 `daemon/agents/antigravity.lock.mjs`(keyOpens · judgeLock) · 대시보드 `lib.mjs`(AGY_LOCK_DEFAULT · agyLock).
-//          세 곳의 규칙은 글자 그대로 같아야 한다 — `tests/agylock.test.mjs` 가 같은 입력표를 창의 판정 모듈에 넣어 같은 답인지 본다.
+// tests/agylock.test.mjs에서 창의 daemon/agents/antigravity.lock.mjs와 같은 입력으로 판단을 비교한다.
 // 영혼 루트  찾지 않는다. 설치기가 정한 폴더를 그대로 받는다(연습 이름을 주면 그 폴더의 열쇠만 본다 — 시험이 진짜 열쇠에 휘둘리지 않는다).
 // 없는 것   환경 변수로 여는 길(만들지 않는다) · 열쇠를 쓰는 코드(설치기는 이 파일을 만들지도 고치지도 지우지도 않는다).
 //
@@ -16,7 +15,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-/** 기본값. 이 한 줄을 'open' 으로 바꾸면 열쇠 파일이 없는 PC 에서도 열린다(창 · 대시보드의 같은 줄과 함께 바꾼다). */
+/** 기본값을 바꿀 때는 창의 잠금 규칙을 함께 확인한다. */
 export const AGY_LOCK_DEFAULT = 'locked';
 /** 열쇠 파일의 자리(영혼 루트 기준) */
 export const AGY_KEY_FILE = ['_agent', 'setup', 'iris-keys.json'];
@@ -37,7 +36,7 @@ export function keyOpens(text) {
  * def · readText 는 시험용 주입구다(설치기 코드는 root 만 넘긴다). 환경 변수는 보지 않는다.
  *
  * @returns {{ state: 'locked'|'open', why: 'default-open'|'no-root'|'no-key'|'bad-key'|'not-open'|'key' }}
- *   why 는 기록 · 시험용이다(대시보드 agyLock 과 같은 낱말).
+ *   why 는 기록과 시험에 사용한다.
  */
 export function agyLock(root, { def = AGY_LOCK_DEFAULT, readText = (file) => fs.readFileSync(file, 'utf8') } = {}) {
   if (def === 'open') return { state: 'open', why: 'default-open' };

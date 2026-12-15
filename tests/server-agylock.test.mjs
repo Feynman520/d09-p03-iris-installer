@@ -44,14 +44,14 @@ async function start({ key = null, runner = {} } = {}) {
   const stateFile = path.join(tmp, `state-${id}.json`);
   const keyFile = path.join(soulRoot, ...AGY_KEY_FILE);
   if (key != null) { fs.mkdirSync(path.dirname(keyFile), { recursive: true }); fs.writeFileSync(keyFile, key); }
-  const calls = { startLogin: [], loginStatus: [], installClaude: 0, startRelay: 0, other: [] };
+  const calls = { startLogin: [], loginStatus: [], installClaude: 0, verifyLogins: 0, other: [] };
   const onlineRunner = {
     checkNet: async () => ({ ok: true, blocked: [] }),
     installClaude: async () => { calls.installClaude += 1; return { ok: true, source: 'claude.ai' }; },
     installDocumentSkills: async () => ({ ok: true, state: 'done', commit: 'deadbee' }),
     startLogin: async (o) => { calls.startLogin.push(o.provider); return { ok: true, state: 'waiting', cli: 'pending', relay: 'pending', mode: 'piped' }; },
     loginStatus: async (o) => { calls.loginStatus.push(o.provider); return { state: 'done', cli: 'done', relay: 'done', reason: null }; },
-    startRelay: async () => { calls.startRelay += 1; return { ok: true, state: 'done', accounts: 1 }; },
+    verifyLogins: async () => { calls.verifyLogins += 1; return { ok: true, state: 'done', accounts: 1 }; },
     ...runner,
   };
   const server = await startServer({
@@ -235,12 +235,12 @@ async function fullRun(subs, { junk, key = null }) {
     await post(s.url, '/api/setup/start');
     await waitFor(s.url, '/api/setup/progress', (b) => b.percent === 100, '설치 100%');
     await post(s.url, '/api/online/start');
-    await waitFor(s.url, '/api/online/status', (b) => b.stage === 'login' || b.stage === 'relay', '로그인 국면');
+    await waitFor(s.url, '/api/online/status', (b) => b.stage === 'login' || b.stage === 'verify', '로그인 국면');
     for (const p of subs) await post(s.url, '/api/online/login', { provider: p });
     await waitFor(s.url, '/api/online/status', (b) => subs.every((p) => b.logins[p]?.state === 'done'), '로그인 끝');
     const again = await postJson(s.url, '/api/online/choice', withJunk({ subscriptions: subs }));
     const status = await getJson(s.url, '/api/online/status');
-    const relay = await postJson(s.url, '/api/online/relay');
+    const relay = await postJson(s.url, '/api/online/verify');
     const state = await waitFor(s.url, '/api/state', (b) => b.step === 'done', '완료');
     const report = await getJson(s.url, '/api/report');
     const n = (v) => normalize(v, s.soulRoot);
@@ -272,9 +272,9 @@ for (const subs of [['claude'], ['chatgpt'], ['claude', 'chatgpt']]) {
     assert.deepEqual(clean.state.choice, { subscriptions: subs, leadAgent: lead });
     assert.deepEqual(Object.keys(clean.state.online.logins).sort(), ['chatgpt', 'claude']);
     for (const p of ['claude', 'chatgpt']) assert.equal(clean.state.online.logins[p].state, subs.includes(p) ? 'done' : 'not-needed', p);
-    assert.equal(clean.state.online.relay.state, 'done');
+    assert.equal(clean.state.online.verification.state, 'done');
     assert.deepEqual(clean.calls.startLogin, subs);
-    assert.equal(clean.calls.startRelay, 1);
+    assert.equal(clean.calls.verifyLogins, 1);
     assert.equal(clean.calls.installClaude, 1);
     assert.ok(clean.receipt, '영수증이 있다');
     assert.ok(clean.handoff, '인수 문서가 있다');

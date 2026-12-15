@@ -25,7 +25,6 @@ import { spawn, spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { CLAUDE_START_NUDGES, claudeConfigJsonPath, claudeSettingsPath, codexConfigTomlPath } from '../installer/lib/firstrun.mjs';
-import { CODEX_RELAY_BASE_URL, CODEX_PROVIDER_ID } from '../installer/lib/shims.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FAKE = path.join(REPO, 'tests', 'fixtures', 'firstrun-fake-cli.mjs');
@@ -385,9 +384,9 @@ test('새 IRIS Gate의 첫 실행 시험은 공식 로그인만 선택하고 모
   assert.doesNotMatch(cfg,/3456|^model_provider\s*=|^\[model_providers\./m);
   assert.doesNotMatch(fs.readFileSync(claudeSettingsPath(root),'utf8'),/iris-auth/);
 });
-test('seedSoul: 설정은 설치기 함수가 쓴 그대로 — 씨앗 · 훅 · 코덱스 연결, 중계기 주소만 죽은 주소로', async () => {
+test('seedSoul은 공식 프로그램을 시험용 주소에만 연결한다', async () => {
   const root = path.join(tmp, 'seed', 'soul');
-  const s = await seedSoul({ root, lock: {...LOCK,package:{...LOCK.package,gateMode:'legacy'}}, deadUrl: 'http://127.0.0.1:9' });
+  const s = await seedSoul({ root, lock: LOCK, deadUrl: 'http://127.0.0.1:9' });
   const cj = JSON.parse(fs.readFileSync(claudeConfigJsonPath(root), 'utf8'));
   assert.equal(cj.hasCompletedOnboarding, true);
   for (const [k, v] of Object.entries(CLAUDE_START_NUDGES)) assert.equal(cj[k], v, k);
@@ -396,17 +395,16 @@ test('seedSoul: 설정은 설치기 함수가 쓴 그대로 — 씨앗 · 훅 ·
   assert.equal(settings.env.DISABLE_AUTOUPDATER, '1');
   assert.ok(settings.hooks.SessionStart.length >= 1, '시작 훅이 등록돼 있다');
   const toml = fs.readFileSync(codexConfigTomlPath(root), 'utf8');
-  assert.match(toml, new RegExp(`^model_provider = "${CODEX_PROVIDER_ID}"$`, 'm'));
+  assert.doesNotMatch(toml,/model_provider\s*=/);
   assert.match(toml, /^multi_agent = true$/m);
   assert.match(toml, /^approval_policy = "never"$/m);
-  assert.ok(toml.includes('base_url = "http://127.0.0.1:9/backend-api/codex"'), '연결 주소는 죽은 주소');
-  assert.ok(!toml.includes(new URL(CODEX_RELAY_BASE_URL).origin), '살아 있는 중계기 주소가 남아 있지 않다');
+  assert.ok(toml.includes('openai_base_url = "http://127.0.0.1:9/v1"'));
+  assert.ok(!toml.includes('3456'));
   assert.ok(fs.existsSync(path.join(root, '_agent', 'codex', 'hooks.json')));
   // 훅 대역: 불리면 한 줄 적고 0 으로 끝난다
   assert.ok(fs.existsSync(path.join(root, '_agent', 'shared', 'shims', 'python.cmd')));
   assert.ok(fs.existsSync(path.join(root, '_agent', 'shared', 'tools', 'node', 'node.exe')));
   assert.ok(s.changed.some((c) => /dead address/.test(c)));
-  // 살아 있는 에이전트 심은 만들지 않는다(심은 중계기 주소를 박아 넣는다)
   assert.ok(!fs.existsSync(path.join(root, '_agent', 'shared', 'shims', 'claude.cmd')) && !fs.existsSync(path.join(root, '_agent', 'shared', 'shims', 'codex.cmd')));
 });
 

@@ -20,18 +20,6 @@ const DEFAULT_PAYLOAD_SRC_DIR = path.join(ROOT_DIR, 'payload-src');
 // copied rather than duplicated in the repo so the ④ folder-preset screen and
 // the setup engine can never disagree about what a preset tree looks like.
 const DEFAULT_PRESETS_FILE = path.join(ROOT_DIR, 'installer', 'ui', 'presets.json');
-// The TeamClaude patch rules travel *inside* the zip (as
-// installer\patches\teamclaude\rules.json) because the installer verifies
-// the relay by checking that every file rules.json names is present and
-// actually patched (installer/lib/install.mjs verifyTeamclaudePatches).
-// Without this the check has no list to verify against on the user's PC.
-//
-// Exactly this one file, not the whole patches/ tree: the only other thing
-// in there is teamclaude-manage.ps1, which already ships as the `manage`
-// part of the payload and would otherwise be in the zip twice (fix round 1
-// finding 6).
-const PATCH_RULES_REL = path.join('patches', 'teamclaude', 'rules.json');
-const DEFAULT_PATCH_RULES_FILE = path.join(ROOT_DIR, PATCH_RULES_REL);
 const CMD_NAME = 'IRIS-설치.cmd';
 // (2.0.39, docs/설계-삭제기.md) The uninstaller launcher sits at the zip root
 // next to the install .cmd, so "extract, double-click to remove" needs nothing
@@ -402,7 +390,6 @@ export async function computeContentFingerprint(rootDir, { payloadFiles = null }
 export async function pack({
   stageDir, outDir, manifest, version = manifest?.package?.version,
   installerDir = DEFAULT_INSTALLER_DIR,
-  patchRulesFile = DEFAULT_PATCH_RULES_FILE,
   libDir = DEFAULT_LIB_DIR,
   lockFile = DEFAULT_LOCK_FILE,
   payloadSrcDir = DEFAULT_PAYLOAD_SRC_DIR,
@@ -470,14 +457,6 @@ export async function pack({
   copyTree(installerDir, installerDest, {
     skip: (rel) => INSTALLER_EXCLUDE_RELS.has(rel) || TEST_FILE_RE.test(path.posix.basename(rel)),
   });
-  // Lands at installer\patches\teamclaude\rules.json -- the first candidate
-  // installer/lib/install.mjs's resolvePatchRules() looks for inside a zip.
-  // Optional so tests can pack a self-contained fake installerDir.
-  if (lock.package?.gateMode !== 'official' && patchRulesFile && fs.existsSync(patchRulesFile)) {
-    const rulesDest = path.join(installerDest, PATCH_RULES_REL);
-    fs.mkdirSync(path.dirname(rulesDest), { recursive: true });
-    fs.copyFileSync(patchRulesFile, rulesDest);
-  }
   forceCRLFTree(installerDest);
 
   // lib/ next to installer/ -- this is what `../../lib/run.mjs` resolves to

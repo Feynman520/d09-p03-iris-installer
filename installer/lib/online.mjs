@@ -1,20 +1,4 @@
-// 조각 ⑥ — 온라인 묶음 (docs/설계-v2.md 7절, docs/설치기-API-v2.md `POST /api/online/*`).
-//
-// Everything this module does needs the internet, and nothing it does may ever
-// cost a subscription token: the ONLY process it ever runs against a model
-// vendor is `claude.exe --version`. No request is ever made to
-// api.anthropic.com, and ANTHROPIC_BASE_URL is never changed or unset by this
-// module (the one designed exception -- a login console started WITHOUT the
-// proxy variable -- lives in lib/login.mjs's startCliLogin and is reused here
-// as-is, not re-implemented).
-//
-// Five entry points, matching lib/adapters/online-runner.mjs's header:
-//   checkNet({ subscriptions })   -> { ok, blocked:[host…], checked:[host…] }
-//   installClaude({ root, … })    -> { ok, state, source, code }
-//   startLogin({ provider, … })   -> { ok, state, reused }
-//   loginStatus({ provider, … })  -> { state, cli, relay, reason }
-//   startRelay({ root, … })       -> { ok, state, accounts }
-//
+// 공식 프로그램 설치와 구독 로그인 확인. 신청한 서비스만 조회하며 계정 열쇠를 복사하지 않는다.
 // Source order for Claude Code (controller ruling after the Task 4 experiment,
 // .superpowers/sdd/구현계획-v2/task-4-report.md §2 — this REVERSES the order the
 // task brief was written with):
@@ -25,11 +9,8 @@
 //   출처 2 = npm prefix (lock.parts.claude.fallback) -- the v1 mechanism,
 //            reused verbatim from lib/install.mjs so there is one npm path.
 //
-// User-facing strings: Korean, one sentence, and never the relay's product
-// name -- the person reads "계정 연결"/"중계기" (설계-v2 7절).
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import http from 'node:http';
 import path from 'node:path';
 import { installedMode, officialLoginStep, verifyOfficialLogins } from './official-gate.mjs';
 import { Readable } from 'node:stream';
@@ -39,34 +20,14 @@ import { extractZip, listArchive } from '../../lib/zip.mjs';
 import { isOffline, assertOnline } from '../../lib/net.mjs';
 import { assertInside } from './paths.mjs';
 import { defaultNpmInstall } from './install.mjs';
-import {
-  startPipedLogin, pipedLoginInfo, cliLoginStatus, relayImport, relayStatus,
-  countProviderAccounts, countAllAccounts, resolveTeamclaudeConfigPath, ensureRelayConfigDefaults,
-} from './login.mjs';
-import { ensureProxy } from './proxy.mjs';
 import { tlsTrustCode } from './systemca.mjs';
 import { readReceipt, writeReceipt, setInstalled } from './receipt.mjs';
 import { writeShims } from './shims.mjs';
 
-// 2.0.66 — 「1년 열쇠 받기(권장)」 카드(로그인이 끝난 뒤 · 누를 때만). 구현은 lib/longkey.mjs 한 곳이고,
-// 서버는 다른 온라인 일과 같은 어댑터(lib/adapters/online-runner.mjs)로 부른다. 로그인 흐름(startLogin ·
-// loginStatus · startRelay)과 완료 판정은 이 카드를 모른다.
-export {
-  startLongKey, longKeyStatus, stopLongKey, longKeyAvailability,
-} from './longkey.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
-export const RELAY_PORT = 3456;
 export const NET_TIMEOUT_MS = 5000;
-// 설계-v2 7절 진단 ⓐ: 「다시 열기」는 2분 — the same 2 minutes is how long a
-// login may sit with no credential file before it is called a closed window.
-export const LOGIN_WINDOW_MS = 120000;
-// How long the relay hand-over may stay unfinished after the automatic
-// `teamclaude login` retry before it is reported as a hard failure.
-export const RELAY_GRACE_MS = 180000;
-// 2.0.54: 1초 확인 한 번이 옮겨 담기를 기다리는 최대 시간. 빠른 경우(대부분)는 이 안에 끝나 바로 "끝났습니다"가 된다.
-export const RELAY_POLL_WAIT_MS = 1500;
 
 // Probed hosts. `downloads.claude.ai` and `registry.npmjs.org` are the two
 // SOURCES for the same download (either one alone is enough); `claude.ai` and
@@ -86,7 +47,6 @@ export const CODES = {
   net: 'E-ONLINE-NET',
   claude: 'E-ONLINE-CLAUDE',
   documentSkills: 'E-ONLINE-DOCSKILLS',
-  relay: 'E-ONLINE-RELAY',
 };
 
 // The sentence 설계-v2 7절 requires on the offline stop. The server (with
@@ -141,8 +101,7 @@ function resolveSubscriptions(subscriptions, root, readReceiptFn) {
 }
 
 // 2.0.38 (2026-09-23 사용자 결정): 구독 선택과 상관없이 두 비서를 모두 깔고 모두 켠다.
-// 선택은 "지금 어느 계정으로 로그인할지"만 정한다 — 나중에 대시보드에서 계정만 더하면
-// Face 에서 바로 쓸 수 있어야 한다(다른 선생님 PC: 코덱스 단추가 끝내 안 보였다).
+// 사용자가 현재 선택하지 않은 서비스도 나중에 IRIS Gate에서 직접 로그인할 수 있다.
 const ALL_AGENTS = Object.freeze(['claude', 'codex']);
 
 // Read-modify-write on the receipt. Every call re-reads, because the engine and
@@ -162,14 +121,10 @@ function patchReceipt(root, mutate, { readReceiptFn = readReceipt, writeReceiptF
   }
 }
 
-function loginRecord(root, provider, readReceiptFn = readReceipt) {
-  try { return readReceiptFn(root)?.login?.[provider] ?? null; } catch { return null; }
-}
-
 function setLoginRecord(root, provider, patch, deps) {
   return patchReceipt(root, (receipt) => {
     receipt.login = receipt.login ?? {};
-    receipt.login[provider] = { ...(receipt.login[provider] ?? {}), ...patch, at: new Date().toISOString() };
+    receipt.login[provider] = { ...patch, at: new Date().toISOString() };
   }, deps);
 }
 
@@ -526,7 +481,7 @@ export async function installClaude({
     if (!probe.ok) throw new Error(`--version did not report ${version} (${probe.out})`);
 
     fsImpl.writeFileSync(cmdPath, claudeForwarderText(version, binName), 'ascii');
-    const shims = writeShimsFn(root, ALL_AGENTS, {official:installedMode(root)==='official'});
+    const shims = writeShimsFn(root, ALL_AGENTS);
 
     const seconds = Math.round((Date.now() - started) / 100) / 10;
     log(`claude source=claude.ai version=${version} bytes=${got.bytes} seconds=${seconds}`);
@@ -569,7 +524,7 @@ export async function installClaude({
     const probe = await probeVersion(cmdPath, fb.version);
     if (!probe.ok) throw new Error(`--version did not report ${fb.version} (${probe.out})`);
 
-    const shims = writeShimsFn(root, ALL_AGENTS, {official:installedMode(root)==='official'});
+    const shims = writeShimsFn(root, ALL_AGENTS);
     log(`claude source=npm version=${fb.version}`);
     recordClaude(root, {
       state: 'installed', version: fb.version, source: 'npm',
@@ -815,464 +770,20 @@ export async function installDocumentSkills({
 // ⑥-3 구독 로그인
 // ---------------------------------------------------------------------------
 
-function loginHostFor(provider) {
-  return provider === 'claude' ? HOSTS.claudeLogin : HOSTS.chatgpt;
+
+function loginStep({provider,root,retry=false,readReceiptFn=readReceipt,writeReceiptFn=writeReceipt,client},start) {
+  requireGate(root);
+  return officialLoginStep({provider:provider==='chatgpt'?'codex':provider,root,start,retry,client,
+    save:patch=>setLoginRecord(root,provider,patch,{readReceiptFn,writeReceiptFn})});
 }
-
-// 2.0.36: 내려받기가 실패해 CLI 가 없을 때의 안내 — 로그인 문제가 아니라 내려받기 문제로 알린다.
-function cliMissingMessage(provider) {
-  return provider === 'claude'
-    ? 'Claude Code가 아직 이 컴퓨터에 없습니다. 이 칸의 「Claude Code 다시 받기」를 먼저 눌러 주세요.'
-    : 'Codex 프로그램이 이 컴퓨터에 없습니다. 설치를 처음부터 다시 실행해 주세요.';
+function requireGate(root){
+  if(!root||installedMode(root)!=='official')throw new Error('공식 로그인 설정을 확인한 뒤 다시 시도해 주세요.');
 }
-
-/**
- * ⑥-3 start. Opens the CLI's own login console (lib/login.mjs, unchanged), or
- * reports the login as already done.
- *
- * "reused" (the v1.4.4 rule): a credential file is already there AND the relay
- * already holds an account for that provider — re-running the browser login
- * would only make the person log in again for nothing.
- */
-export async function startLogin({
-  provider, root, nodeDir, teamclaudeConfigPath, retry = false,
-  // 2.0.33: 기본은 창 없는 파이프 로그인(login.mjs 머리말 "Stage 1'") — 검은 콘솔 창은 더 띄우지 않는다.
-  startCliLoginFn = startPipedLogin,
-  cliLoginStatusFn = cliLoginStatus,
-  countAccountsFn = countProviderAccounts,
-  resolveConfigPathFn = resolveTeamclaudeConfigPath,
-  readReceiptFn = readReceipt, writeReceiptFn = writeReceipt,
-  now = () => Date.now(),
-  log = () => {},
-} = {}) {
-  const deps = { readReceiptFn, writeReceiptFn };
-  if(installedMode(root)==='official')return officialLoginStep({provider:provider==='chatgpt'?'codex':provider,root,start:true,retry,save:patch=>setLoginRecord(root,provider,patch,deps)});
-  const configPath = teamclaudeConfigPath ?? resolveConfigPathFn({ root });
-  const accounts = await countAccountsFn({ teamclaudeConfigPath: configPath, provider });
-
-  if (!retry && cliLoginStatusFn({ provider, root }) === 'done' && accounts > 0) {
-    setLoginRecord(root, provider, { state: 'done', cli: true, relay: true, reused: true, reason: null }, deps);
-    log(`login ${provider} reused (credential present, account already connected)`);
-    return { ok: true, state: 'done', cli: 'done', relay: 'done', reused: true, accounts };
-  }
-
-  try {
-    const started = startCliLoginFn({ provider, root, nodeDir, teamclaudeConfigPath: configPath, log });
-    const mode = started?.mode ?? 'console';
-    setLoginRecord(root, provider, {
-      state: 'waiting', cli: false, relay: false, reused: false, reason: null,
-      startedAt: now(), accountsBefore: accounts, relayAttempts: 0, relayMethod: null,
-      relayDetail: null, relayStartedAt: null, relayMs: null,
-      mode, pid: started?.pid ?? null,
-    }, deps);
-    relayJobs.delete(relayJobKey(root, provider));   // 2.0.54: 앞 시도의 옮겨 담기 결과를 새 로그인에 섞지 않는다
-    log(`login ${provider} ${mode === 'piped' ? 'piped process started' : 'console opened'} retry=${retry} pid=${started?.pid ?? '?'}`);
-    return { ok: true, state: 'waiting', cli: 'pending', relay: 'pending', reused: false, pid: started?.pid ?? null, mode };
-  } catch (err) {
-    const detail = String(err?.message ?? err);
-    if (err?.code === 'cli-missing') {
-      // 2.0.36: 내려받기가 실패해 CLI 가 없다 — 로그인 문제가 아니라 내려받기 문제로 알린다.
-      const reason = 'cli-missing';
-      const message = cliMissingMessage(provider);
-      setLoginRecord(root, provider, { state: 'failed', cli: false, relay: false, reason, pid: null }, deps);
-      log(`login ${provider} not started: CLI missing (${detail})`);
-      return { ok: false, state: 'failed', cli: 'pending', relay: 'pending', reason, message, detail };
-    }
-    setLoginRecord(root, provider, { state: 'failed', cli: false, relay: false, reason: 'window-closed' }, deps);
-    log(`login ${provider} could not open a console: ${detail}`);
-    return {
-      ok: false, state: 'failed', cli: 'pending', relay: 'pending', reason: 'window-closed',
-      message: '로그인 창을 열지 못했습니다. 「다시 열기」를 눌러 주세요.', detail,
-    };
-  }
-}
-
-/**
- * ⑥-3 poll. Turns "what is on disk right now" into one of the API's four
- * states, and — when it is a failure — into one of 설계-v2 7절's three causes:
- *
- *   window-closed  창을 닫음        — 2분이 지나도록 인증 파일이 생기지 않음
- *   page-blocked   로그인 페이지 차단 — 그 순간 로그인 주소가 응답하지 않음
- *   import-failed  가져오기 실패     — 인증 파일은 생겼는데 계정 연결이 안 됨
- *                                     (이때 `teamclaude login`을 1회 자동 시도)
- *
- * @returns {Promise<{state:string, cli:string, relay:string, reason:string|null}>}
- */
-export async function loginStatus({
-  provider, root, nodeDir, teamclaudeConfigPath, port = RELAY_PORT,
-  cliLoginStatusFn = cliLoginStatus,
-  relayImportFn = relayImport,
-  relayStatusFn = relayStatus,
-  countFn = countProviderAccounts,
-  resolveConfigPathFn = resolveTeamclaudeConfigPath,
-  probe = probeHost, fetchFn = fetch,
-  readReceiptFn = readReceipt, writeReceiptFn = writeReceipt,
-  pipedInfoFn = pipedLoginInfo,
-  now = () => Date.now(),
-  windowMs = LOGIN_WINDOW_MS, relayGraceMs = RELAY_GRACE_MS, relayWaitMs = RELAY_POLL_WAIT_MS,
-  log = () => {},
-} = {}) {
-  const deps = { readReceiptFn, writeReceiptFn };
-  if(installedMode(root)==='official')return officialLoginStep({provider:provider==='chatgpt'?'codex':provider,root,save:patch=>setLoginRecord(root,provider,patch,deps)});
-  const rec = loginRecord(root, provider, readReceiptFn) ?? {};
-  const configPath = teamclaudeConfigPath ?? resolveConfigPathFn({ root });
-  const cli = cliLoginStatusFn({ provider, root });
-  // 2.0.33: 이 설치기 프로세스가 띄운 파이프 로그인의 요약(자동 복귀 주소·종료 여부). 다른 시작(pid 다름)의 기록은 무시.
-  const pipedRaw = pipedInfoFn ? pipedInfoFn(provider) : null;
-  const piped = pipedRaw && rec.pid != null && pipedRaw.pid === rec.pid ? pipedRaw : null;
-  const url = piped?.url ?? null;
-
-  // --- stage 1 not finished ------------------------------------------------
-  if (cli !== 'done') {
-    // 2.0.36: CLI 가 없어 아무것도 띄우지 않은 실패는 여기서 되살리지 않는다 — 남은 옛 startedAt 으로
-    // "기다리는 중"/window-closed 로 바뀌면 화면이 「다시 받기」 안내를 한 번 보이고 곧 지워 버린다.
-    if (rec.state === 'failed' && rec.reason === 'cli-missing') {
-      return { state: 'failed', cli: 'pending', relay: 'pending', reason: 'cli-missing', message: cliMissingMessage(provider) };
-    }
-    // No recorded start = this poll arrived before startLogin ever ran, which
-    // is "waiting", not a failure. (`== null` deliberately: an injected clock
-    // may legitimately hand out 0.)
-    const startedAt = rec.startedAt == null ? null : Number(rec.startedAt);
-    const elapsed = startedAt == null ? 0 : now() - startedAt;
-    if (piped && piped.exited && rec.state === 'waiting') {
-      // 로그인 프로세스가 인증 파일 없이 끝났다(브라우저에서 취소·오류). 2분을 기다릴 이유가 없다.
-      // 2.0.36: 로그인 주소를 한 번도 찍지 못하고 꺼졌으면(= 브라우저가 뜰 수 없었음) 따로 구분한다.
-      const noStart = !piped.manualSeen && !piped.url;
-      const reason = noStart ? 'login-no-start' : 'login-exited';
-      const message = noStart
-        ? '로그인 프로그램이 브라우저를 띄우기 전에 꺼졌습니다. 「다시 로그인」을 눌러 보고, 또 그러면 「개발자에게 신고하기」를 눌러 주세요.'
-        : '로그인이 끝나기 전에 멈췄습니다. 「다시 로그인」을 누르면 처음부터 다시 시작합니다.';
-      setLoginRecord(root, provider, { state: 'failed', cli: false, relay: false, reason, exitCode: piped.code ?? null }, deps);
-      log(`login ${provider} failed reason=${reason} code=${piped.code ?? '?'}`);
-      return { state: 'failed', cli: 'pending', relay: 'pending', reason, message };
-    }
-    if (startedAt != null && elapsed >= windowMs) {
-      // Which of the two is it? Re-probe the login page NOW: a firewall that
-      // swallowed the login page is a completely different instruction to the
-      // person than a window they closed themselves.
-      const r = await probe(loginHostFor(provider), { fetchFn });
-      const reason = r?.reachable ? 'window-closed' : 'page-blocked';
-      const message = reason === 'page-blocked'
-        ? '로그인 페이지에 연결하지 못했습니다. 다른 인터넷 망에서 다시 시도해 주세요.'
-        : '2분 안에 로그인이 끝나지 않았습니다. 「다시 로그인」을 눌러 주세요.';
-      setLoginRecord(root, provider, { state: 'failed', cli: false, relay: false, reason }, deps);
-      log(`login ${provider} failed reason=${reason}`);
-      return { state: 'failed', cli: 'pending', relay: 'pending', reason, message, url };
-    }
-    return { state: 'waiting', cli: 'pending', relay: 'pending', reason: null, url };
-  }
-
-  // --- stage 2: hand the finished login to the relay -----------------------
-  const accountsBefore = Number(rec.accountsBefore ?? 0);
-  if (await relayStatusFn({ teamclaudeConfigPath: configPath, root, provider, accountsBefore }) === 'done') {
-    setLoginRecord(root, provider, { state: 'done', cli: true, relay: true, reason: null }, deps);
-    return { state: 'done', cli: 'done', relay: 'done', reason: null };
-  }
-
-  const attempts = Number(rec.relayAttempts ?? 0);
-  if (attempts === 0) {
-    // ONE attempt, ever. relayImport() itself is the "automatically try
-    // `teamclaude login` once" step: when `import --from` fails it starts the
-    // relay's own interactive login instead and reports method:'login'.
-    // 2.0.54(2026-11-04 교장선생님 PC 신고 "옮겨 담는 중에서 가만히 멈춤 — 멈춘 건지 진행 중인지 모름"):
-    // 옮겨 담기를 이 1초 확인 안에서 끝까지 기다리면 그동안 화면이 아무 변화 없이 굳는다. 그래서 일을 뒤에서 돌리고
-    // (같은 설치 프로그램 안에서 한 번만), 확인은 잠깐(relayWaitMs)만 기다린 뒤 "n초째"를 그릴 수 있게 돌아간다.
-    const key = relayJobKey(root, provider);
-    let job = relayJobs.get(key);
-    if (!job) {
-      job = { startedAt: now(), done: false, result: null };
-      job.promise = Promise.resolve()
-        .then(() => relayImportFn({ provider, root, nodeDir, teamclaudeConfigPath: configPath, port }))
-        .then((r) => { job.result = r; }, (e) => { job.result = { ok: false, method: null, detail: String(e?.message ?? e) }; })
-        .finally(() => { job.done = true; });
-      relayJobs.set(key, job);
-      setLoginRecord(root, provider, { relayStartedAt: job.startedAt }, deps);
-      log(`login ${provider} relay import started`);
-    }
-    if (!job.done) await Promise.race([job.promise, new Promise((r) => setTimeout(r, relayWaitMs))]);
-    if (!job.done) {
-      return { state: 'cli-done', cli: 'done', relay: 'pending', reason: null, relayStartedAt: job.startedAt, relayPhase: 'importing' };
-    }
-    relayJobs.delete(key);
-    const imported = job.result;
-    const method = imported?.method ?? null;
-    const relayDetail = imported?.detail ?? null;
-    setLoginRecord(root, provider, {
-      cli: true, relayAttempts: 1, relayMethod: method, relayAttemptedAt: now(), relayDetail,
-      relayMs: now() - job.startedAt,
-    }, deps);
-    log(`login ${provider} relay attempt method=${method ?? 'none'} ok=${imported?.ok === true} ms=${now() - job.startedAt}${relayDetail ? ` detail=${relayDetail}` : ''}`);
-
-    if (imported?.ok !== true) {
-      const reason = imported?.reason === 'import-timeout' || imported?.reason === 'import-profile' ? imported.reason : 'import-failed';
-      setLoginRecord(root, provider, { state: 'failed', relay: false, reason }, deps);
-      return {
-        state: 'failed', cli: 'done', relay: 'failed', reason, detail: relayDetail,
-        message: '로그인은 됐지만 계정 연결에 실패했습니다. 「다시 로그인」을 눌러 주세요.',
-      };
-    }
-    if (await relayStatusFn({ teamclaudeConfigPath: configPath, root, provider, accountsBefore }) === 'done') {
-      setLoginRecord(root, provider, { state: 'done', cli: true, relay: true, reason: null }, deps);
-      return { state: 'done', cli: 'done', relay: 'done', reason: null };
-    }
-    // 2.0.38: 같은 계정으로 다시 로그인하면 중계기가 기존 칸을 새 토큰으로 고쳐 쓸 뿐 개수는 그대로다
-    // (신원 기준 중복 제거). 가져오기가 성공했고 그 구독 계정이 하나라도 있으면 끝난 것이다 —
-    // "옮겨 담는 중"에서 영영 멈추던 원인(2026-09-23 다른 PC 실측).
-    if (method === 'import' && await countFn({ teamclaudeConfigPath: configPath, provider }) >= 1) {
-      setLoginRecord(root, provider, { state: 'done', cli: true, relay: true, reason: null, relayDedup: true }, deps);
-      log(`login ${provider} done (import ok, account already present)`);
-      return { state: 'done', cli: 'done', relay: 'done', reason: null };
-    }
-    // method 'login' = the automatic retry is running in its own window now.
-    return {
-      state: 'cli-done', cli: 'done', relay: 'pending',
-      reason: method === 'login' ? 'import-failed' : null,
-    };
-  }
-
-  // --- the one attempt already happened and the account still is not there --
-  // "once" is enforced here: a poll route calls this every second or so, and a
-  // second relayImport would open a second browser window.
-  // 2.0.38: 앞선 가져오기가 성공한 뒤라면(개수만 안 늘었을 뿐) 계정이 보이는 즉시 끝낸다.
-  if (rec.relayMethod === 'import' && rec.state !== 'failed'
-    && await countFn({ teamclaudeConfigPath: configPath, provider }) >= 1) {
-    setLoginRecord(root, provider, { state: 'done', cli: true, relay: true, reason: null, relayDedup: true }, deps);
-    return { state: 'done', cli: 'done', relay: 'done', reason: null };
-  }
-  const since = Number(rec.relayAttemptedAt ?? 0);
-  if (rec.state === 'failed' || (since > 0 && now() - since >= relayGraceMs)) {
-    // 2.0.54: 앞에서 정한 까닭(시간 초과·프로필 확인 실패)과 CLI 의 마지막 말을 지운 채 덮지 않는다.
-    const reason = rec.state === 'failed' && (rec.reason === 'import-timeout' || rec.reason === 'import-profile') ? rec.reason : 'import-failed';
-    setLoginRecord(root, provider, { state: 'failed', relay: false, reason }, deps);
-    return {
-      state: 'failed', cli: 'done', relay: 'failed', reason, detail: rec.relayDetail ?? null,
-      message: '로그인은 됐지만 계정 연결에 실패했습니다. 「다시 로그인」을 눌러 주세요.',
-    };
-  }
-  return {
-    state: 'cli-done', cli: 'done', relay: 'pending',
-    reason: rec.relayMethod === 'login' ? 'import-failed' : null,
-    relayStartedAt: rec.relayStartedAt ?? null, relayPhase: rec.relayMethod === 'login' ? 'login' : 'importing',
-  };
-}
-
-// 2.0.54: 뒤에서 도는 옮겨 담기(설치 프로그램 하나 안에서 루트·구독마다 한 개). 서버가 다시 뜨면 비어 있고,
-// 영수증의 relayAttempts 가 0 이면 다시 한 번 시도한다(한 번만 원칙은 영수증이 지킨다).
-const relayJobs = new Map();
-const relayJobKey = (root, provider) => `${String(root ?? '').toLowerCase()}|${provider}`;
-/** 시험용: 뒤에서 도는 일을 비운다. */
-export function resetRelayJobs() { relayJobs.clear(); }
-
-// ---------------------------------------------------------------------------
-// ⑥-4 중계기 시작·확인
-// ---------------------------------------------------------------------------
-
-// The relay's real local health route (T10 precheck, probed on a real PC):
-// GET /teamclaude/status answers JSON with an "activity"/"accounts" key for a
-// loopback caller. GET /health is NOT a local route — it would be relayed
-// straight to the model vendor upstream, which is both a wrong answer and the
-// one thing this module must never do.
-//
-// The whole answer is read (2.0.65). Until then the body was collected with
-// `if (body.length < 8192) body += d`, which stops adding after about 8 KB: the
-// answer is roughly 2.3 KB plus 1 KB per account, so from about five accounts
-// on, an answer that arrived in several pieces lost its tail, no longer parsed,
-// and a healthy relay was reported as "not our relay" (tests/relay-health.test.mjs
-// keeps the reproduction). Two limits stay, so a wrong program on the port
-// cannot hold the installer: RELAY_STATUS_MAX_BYTES for size -- past it the
-// connection is dropped and the answer is "not ours" -- and, for time, the
-// idle limit `timeoutMs` plus an overall limit `totalTimeoutMs` (an answer that
-// keeps dripping inside the idle limit would otherwise never end).
-export const RELAY_STATUS_MAX_BYTES = 1024 * 1024;
-
-/**
- * 2.0.67: how many of the relay's accounts belong to which provider -- counts only, no names.
- * The relay's status list marks each account with `provider` ('anthropic' | 'codex' | 'google' …).
- * A line without one (an older relay, or the unpatched upstream program) is counted the way the relay
- * itself resolves a missing provider: as 'anthropic'. Anything that is neither of the two providers
- * this installer signs in goes to `other`.
- */
-export function countLiveByProvider(accounts) {
-  const out = { anthropic: 0, codex: 0, other: 0 };
-  for (const a of Array.isArray(accounts) ? accounts : []) {
-    const p = typeof a?.provider === 'string' && a.provider ? a.provider : 'anthropic';
-    if (p === 'anthropic' || p === 'codex') out[p] += 1; else out.other += 1;
-  }
-  return out;
-}
-
-export function relayHealth(port = RELAY_PORT, {
-  timeoutMs = 3000, totalTimeoutMs = Math.max(timeoutMs * 5, 15_000), maxBytes = RELAY_STATUS_MAX_BYTES, httpGet = http.get,
-  // 2.0.67: also return `liveByProvider` (countLiveByProvider). Asked for by startRelay only, so the plain
-  // answer keeps its shape for every other reader.
-  byProvider = false,
-} = {}) {
-  return new Promise((resolve) => {
-    let settled = false;
-    let req = null;
-    let overall = null;
-    const finish = (v) => {
-      if (settled) return;
-      settled = true;
-      if (overall) clearTimeout(overall);
-      resolve(v);
-    };
-    const drop = () => { try { req?.destroy(); } catch { /* already gone */ } };
-    try {
-      req = httpGet({ host: '127.0.0.1', port, path: '/teamclaude/status', timeout: timeoutMs }, (res) => {
-        const chunks = [];
-        let size = 0;
-        res.on('data', (d) => {
-          if (settled) return;
-          size += d.length;
-          if (size > maxBytes) { chunks.length = 0; drop(); finish({ ok: false, status: res.statusCode }); return; }
-          chunks.push(d);
-        });
-        // An answer cut off before its end ('end' never comes) must still resolve.
-        res.on('error', () => finish({ ok: false, status: res.statusCode }));
-        res.on('close', () => finish({ ok: false, status: res.statusCode }));
-        res.on('end', () => {
-          // The body is inspected for these two keys and then thrown away — it
-          // can name a signed-in account, which never reaches a log or receipt.
-          try {
-            // Joined as bytes first, so a character split across two pieces is whole again.
-            const j = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-            // 2026-09-18 TC-02: 실행 중계기가 실제로 실은 계정 수도 돌려준다(파일 계정 수와 대조하기 위해). 이름·토큰은 안 남긴다.
-            const liveAccounts = j && Array.isArray(j.accounts) ? j.accounts.length : null;
-            const extra = byProvider && liveAccounts != null ? { liveByProvider: countLiveByProvider(j.accounts) } : {};
-            finish({ ok: res.statusCode === 200 && j && typeof j === 'object' && ('activity' in j || 'accounts' in j), status: res.statusCode, liveAccounts, ...extra });
-          } catch {
-            finish({ ok: false, status: res.statusCode });
-          }
-        });
-      });
-      req.on('error', () => finish({ ok: false, status: null }));
-      req.on('timeout', () => { req.destroy(); finish({ ok: false, status: null }); });
-      overall = setTimeout(() => { drop(); finish({ ok: false, status: null }); }, totalTimeoutMs);
-      overall.unref?.();
-    } catch {
-      finish({ ok: false, status: null });
-    }
-  });
-}
-
-/**
- * ⑥-4. Start the relay if it is not already answering, confirm it, and count
- * the connected accounts. Zero model calls: a liveness route and a count read
- * out of the relay's own config file — nothing that spends a token.
- */
-export async function startRelay({
-  root, nodeDir, teamclaudeConfigPath, port = RELAY_PORT,
-  providers,
-  ensureProxyFn = ensureProxy,
-  healthFn = relayHealth,
-  countAccountsFn = countProviderAccounts,
-  countAllAccountsFn = countAllAccounts,
-  resolveConfigPathFn = resolveTeamclaudeConfigPath,
-  ensureRelayConfigDefaultsFn = ensureRelayConfigDefaults,
-  readReceiptFn = readReceipt, writeReceiptFn = writeReceipt,
-  log = () => {},
-} = {}) {
-  const deps = { readReceiptFn, writeReceiptFn };
-  if(installedMode(root)==='official'){
-    const receipt=providers==null?readReceiptFn(root):null;
-    const want=providers??receipt?.choice?.subscriptions??Object.keys(receipt?.login??receipt?.online?.logins??{});
-    return verifyOfficialLogins(root,want);
-  }
-  const configPath = teamclaudeConfigPath ?? resolveConfigPathFn({ root });
-  const nodeBase = nodeDir ?? path.join(toolsDir(root), 'node');
-
-  // 2026-09-17(2.0.8): 2.0.4~2.0.7 이 쓴 설정 파일에는 `proxy.port` 가 없어 관리 스크립트가 거절했다.
-  // 이미 그 판으로 깐 PC 는 ⑤-7 이 끝났다고 기록돼 다시 돌지 않으므로 **여기서도** 빠진 칸을 채운다.
-  try {
-    const { patched } = ensureRelayConfigDefaultsFn(configPath);
-    if (patched.length) log(`relay config patched: ${patched.join(', ')}`);
-  } catch (err) {
-    log(`relay config patch skipped: ${String(err?.message ?? err)}`);
-  }
-
-  let proxy;
-  try {
-    proxy = await ensureProxyFn({ root, nodeDir: nodeBase, port, teamclaudeConfigPath: configPath });
-  } catch (err) {
-    proxy = { alive: false, started: false, detail: String(err?.message ?? err) };
-  }
-
-  // `byProvider`: 계정 목록을 공급자별 수로도 받는다(2.0.67 — 아래 대조). 이름 · 열쇠는 넘어오지 않는다.
-  const health = proxy?.alive ? await healthFn(port, { byProvider: true }) : { ok: false, status: null };
-  if (!proxy?.alive || !health?.ok) {
-    const why = proxy?.detail ?? null;
-    log(`relay failed alive=${proxy?.alive === true} health=${health?.ok === true}${why ? ` detail=${JSON.stringify(why)}` : ''}`);
-    patchReceipt(root, (r) => {
-      r.online = r.online ?? {};
-      r.online.relay = { state: 'failed', accounts: 0, code: CODES.relay };
-    }, deps);
-    // 사람이 읽을 한 문장: 무엇이 없거나 무엇이 거절했는지(2026-09-17 실제 사용자 실측 — 이전엔 "아직
-    // 연결되지 않았습니다"뿐이라 손쓸 방법이 없었다).
-    let reason = '';
-    if (why && why.manageScriptExists === false) reason = '중계기 시작 스크립트가 없습니다(부품 풀기가 끝나지 않았을 수 있습니다).';
-    else if (why && why.nodeExeExists === false) reason = '동봉 node 실행 파일이 없습니다.';
-    else if (why && why.entryExists === false) reason = '중계기 프로그램 파일이 없습니다.';
-    else if (why && why.manageExit != null && why.manageExit !== 0) reason = `시작 스크립트가 오류로 끝났습니다(코드 ${why.manageExit}${why.manageErr ? `: ${why.manageErr}` : ''}).`;
-    else if (proxy?.alive && !health?.ok) reason = `포트 ${port} 에서 답하는 프로그램이 IRIS 중계기가 아닙니다(다른 프로그램이 그 포트를 쓰고 있을 수 있습니다).`;
-    else reason = `포트 ${port} 에서 중계기가 답하지 않습니다(시작은 했지만 아직 안 떴거나 곧 죽었습니다).`;
-    return {
-      ok: false, state: 'failed', accounts: 0, code: CODES.relay,
-      message: `중계기를 시작하지 못했습니다 — ${reason} 「계정 연결 다시 시도」를 눌러 주세요.`,
-      detail: { alive: proxy?.alive === true, started: proxy?.started === true, status: health?.status ?? null, ...(why ?? {}) },
-    };
-  }
-
-  let fileAccounts = 0;
-  for (const provider of ['claude', 'chatgpt']) {
-    fileAccounts += await countAccountsFn({ teamclaudeConfigPath: configPath, provider });
-  }
-  // 2026-09-18 실사용 진단 TC-02: 완료 판정을 **파일** 계정 수로 했더니, 다른 TeamClaude 실행본(전역 1.2.1, 기존 계정 5개)이
-  // 3456 을 쓰는 PC 에서 "IRIS 설정 파일의 1개 = 연결됨"으로 잘못 기록됐다. 판정은 실행 중계기가 실제로 실은 수(`liveAccounts`)
-  // 로 하고, 파일 수와 어긋나면 실패로 돌려준다(그 중계기는 우리 설정을 읽고 있지 않다는 뜻).
-  const liveAccounts = Number.isInteger(health?.liveAccounts) ? health.liveAccounts : null;
-  const accounts = liveAccounts ?? fileAccounts;
-  // 2.0.67: 대조는 양쪽을 **같은 잣대**로 한다 — 이 설치기가 로그인시키는 두 공급자(클로드 · 챗지피티)의 계정 수끼리.
-  //   실행 중계기의 목록에는 공급자를 가리지 않고 전부 들어 있다(구글 포함). 2.0.66 까지는 그 전체 수를 파일의 클로드 + 챗지피티
-  //   수와 견줘, 셋째 공급자의 계정이 실려 있으면 같은 파일을 읽는 중계기인데도 늘 어긋났다.
-  //   파일의 **전체 줄 수**와 견주는 것도 맞지 않다(2026-11-28 코드 검토로 중계기를 읽어 확인): 중계기는 시작할 때 **쓸 열쇠가 있는
-  //   줄만** 싣는다(중계기 `resolve-accounts.js` — 열쇠 없는 oauth 줄 · 읽히지 않는 importFrom · 로그인 없는 구글 폴더 · 키 없는 apikey ·
-  //   모르는 type 은 건너뜀). 구글 계정의 열쇠는 그 프로그램의 폴더에 따로 있어, 그 로그인이 사라지면 줄은 파일에 남아도 중계기는
-  //   싣지 않는다 — 전체 줄 수로 견주면 그 PC 에서 거짓 실패가 난다. 꺼 둔(disabled) 줄은 싣고 센다. 중복 줄은 싣을 때 걸러내지 않는다.
-  //   그래서: ① 두 공급자의 수는 2.0.66 과 **똑같이** 정확히 같아야 한다(중계기 쪽에서 그 두 공급자만 센다는 것만 다르다)
-  //           ② 그 밖의 공급자는 "파일에 적힌 것보다 많이 실려 있지 않다"만 본다(적게 실린 것은 위 까닭으로 정상일 수 있다).
-  //   중계기가 공급자별 수를 주지 않으면(목록의 수만 온 경우) 2.0.66 의 견줌 그대로다.
-  //   알려진 한계(2.0.13 부터 그대로): 클로드 · 챗지피티 줄이 열쇠를 잃어 중계기가 싣지 못한 PC 는 ① 에서 어긋난다 — 같은 수라는 것이
-  //   같은 파일이라는 증명이 아니듯, 다른 수라는 것도 늘 다른 프로그램이라는 뜻은 아니다. 로그인 완료 판정은 이 대조와 따로다.
-  const by = health?.liveByProvider && Number.isInteger(health.liveByProvider.anthropic) && Number.isInteger(health.liveByProvider.codex)
-    ? health.liveByProvider : null;
-  const liveKnown = by ? by.anthropic + by.codex : liveAccounts;
-  const liveOther = by && Number.isInteger(by.other) ? by.other : 0;
-  const fileAll = by ? await countAllAccountsFn({ teamclaudeConfigPath: configPath }) : null;
-  const fileOther = Number.isInteger(fileAll) ? Math.max(0, fileAll - fileAccounts) : null; // null = 모른다(파일을 읽지 못함) → ② 는 보지 않는다
-  const knownMismatch = liveAccounts != null && liveKnown !== fileAccounts;
-  const otherExcess = liveAccounts != null && !knownMismatch && fileOther != null && liveOther > fileOther;
-  if (knownMismatch || otherExcess) {
-    const shownLive = knownMismatch ? liveKnown : liveAccounts;
-    const shownFile = knownMismatch ? fileAccounts : fileAll;
-    log(`relay mismatch: live=${shownLive} file=${shownFile}${by ? ` (live anthropic+codex=${liveKnown} other=${liveOther}; file claude+chatgpt=${fileAccounts} other=${fileOther ?? '?'})` : ''} (the relay on port ${port} is not reading our config)`);
-    patchReceipt(root, (r) => {
-      r.online = r.online ?? {};
-      r.online.relay = { state: 'failed', accounts: liveAccounts, code: CODES.relay };
-    }, deps);
-    return {
-      ok: false, state: 'failed', accounts: liveAccounts, code: CODES.relay,
-      message: `포트 ${port} 의 중계기가 우리 설정 파일을 읽고 있지 않습니다(중계기 계정 ${shownLive}개, 설정 파일 ${shownFile}개). 다른 중계 프로그램이 먼저 떠 있는 PC 일 수 있습니다 — 그 프로그램을 끄고 「계정 연결 다시 시도」를 눌러 주세요.`,
-      detail: {
-        alive: true, started: proxy.started === true, status: health?.status ?? null, liveAccounts, fileAccounts, port,
-        ...(by ? { liveByProvider: { anthropic: by.anthropic, codex: by.codex, other: liveOther }, fileOther } : {}),
-      },
-    };
-  }
-  log(`relay ok started=${proxy.started === true} accounts=${accounts}${liveAccounts == null ? ' (file count; relay gave no list)' : ''}`);
-  patchReceipt(root, (r) => {
-    r.online = r.online ?? {};
-    r.online.relay = { state: 'done', accounts, code: null };
-  }, deps);
-  return { ok: true, state: 'done', accounts, started: proxy.started === true };
+export function startLogin(args={}) {return loginStep(args,true);}
+export function loginStatus(args={}) {return loginStep(args,false);}
+export async function verifyLogins({root,providers,readReceiptFn=readReceipt,client}={}) {
+  requireGate(root);
+  const receipt=providers==null?readReceiptFn(root):null;
+  const want=providers??receipt?.choice?.subscriptions??Object.keys(receipt?.login??receipt?.online?.logins??{});
+  return verifyOfficialLogins(root,want,client);
 }

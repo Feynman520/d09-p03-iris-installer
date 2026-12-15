@@ -28,8 +28,6 @@ import {
   seedClaudePermissions, seedCodexPermissions, seedClaudeFirstRun, seedCodexFirstRun,
   claudeSettingsPath, claudeConfigJsonPath, codexConfigTomlPath,
 } from '../lib/firstrun.mjs';
-import { CODEX_PROVIDER_ID, CODEX_PROVIDER_LINES } from '../lib/shims.mjs';
-import { usesOfficial } from '../lib/official-gate.mjs';
 
 export const id = 'adapters';
 
@@ -506,11 +504,9 @@ export function historicalAuthNoticeCommands(node, script) {
   ];
 }
 
-// `authDir` = 잠금표가 정한 `iris-auth` 부품 폴더(없으면 기본 자리).
-export function claudeHookGroups(root, { authDir = null } = {}) {
+export function claudeHookGroups(root) {
   const scripts = claudeScriptsDir(root);
   const py = pythonShimPath(root);
-  const authStatus = path.join(authDir ?? authToolDir(root), 'status.mjs');
   return {
     PreToolUse: [
       {
@@ -543,17 +539,6 @@ export function claudeHookGroups(root, { authDir = null } = {}) {
           shell: CLAUDE_HOOK_SHELL,
           timeout: 30,
           statusMessage: '온톨로지 신선도 점검',
-        }],
-      },
-      // 따로 둔 항목이다 — 위 신선도 훅을 그 사람이 자기 사본으로 돌려 두었어도 이 훅은 그와 무관하게 한 번 들어간다.
-      {
-        matcher: 'startup|resume|clear|compact',
-        hooks: [{
-          type: 'command',
-          command: authNoticeHookCommand(nodeExePath(root), authStatus),
-          shell: CLAUDE_HOOK_SHELL,
-          timeout: AUTH_NOTICE_TIMEOUT_SEC,
-          statusMessage: '로그인 열쇠 만료 확인',
         }],
       },
     ],
@@ -1071,9 +1056,7 @@ function writeClaudeSettings(ctx, { fs, root, recorded, note, log }) {
   // 권한 두 줄은 기존 헬퍼가 정본이다(같은 값을 두 군데 적지 않는다).
   const perms = seedClaudePermissions(root);
   const file = claudeSettingsPath(root);
-  const groups = claudeHookGroups(root, { authDir: toolDir(ctx, 'iris-auth') });
-  const official=usesOfficial(ctx);
-  if(official)groups.SessionStart=groups.SessionStart.filter(g=>!g.hooks.some(h=>h.statusMessage==='로그인 열쇠 만료 확인'));
+  const groups = claudeHookGroups(root);
   recorded.claude.hooks = Object.entries(groups).flatMap(([event, entries]) => entries.map((e) => `${event}:${e.matcher ?? '*'}`));
 
   const superEnv = lockField(ctx, 'superpowers', 'env') ?? { SUPERPOWERS_DISABLE_TELEMETRY: '1' };
@@ -1108,7 +1091,7 @@ function writeClaudeSettings(ctx, { fs, root, recorded, note, log }) {
     // (신선도 훅은 목록이 없어도 전체 일치로만 보므로, 코덱스 쪽에서는 지금 꼴과 같을 때 말고는 건드리지 않는다).
     const freshScript = normPath(checkFreshPath(root));
     const noticeScript = path.join(toolDir(ctx, 'iris-auth') ?? authToolDir(root), 'status.mjs');
-    if(official && Array.isArray(data.hooks?.SessionStart)){
+    if(Array.isArray(data.hooks?.SessionStart)){
       const known=new Set([authNoticeHookCommand(nodeExePath(root),noticeScript),...historicalAuthNoticeCommands(nodeExePath(root),noticeScript)]);
       const kept=[];
       for(const g of data.hooks.SessionStart){
@@ -1126,7 +1109,6 @@ function writeClaudeSettings(ctx, { fs, root, recorded, note, log }) {
       knownCommands: (w) => {
         const script = normPath(hookScriptPath(w));
         if (script === freshScript) return historicalFreshnessCommands(root);
-        if (script === normPath(noticeScript)) return historicalAuthNoticeCommands(nodeExePath(root), noticeScript);
         return null;
       },
     });
@@ -1422,7 +1404,8 @@ function writeCodexConfig(ctx, specs, { fs, root, log }) {
   }
 
   const added = [];
-
+  const migrated=retireInstalledProvider(text);
+  if(migrated!==text){text=migrated;added.push('model_provider');}
   // ── 최상위 키: 첫 `[table]` 앞에 들어가야 한다(뒤에 적으면 그 테이블의 키가 된다).
   const topLines = [];
   if (!hasTopKey(text, 'project_root_markers')) {
@@ -1440,12 +1423,6 @@ function writeCodexConfig(ctx, specs, { fs, root, log }) {
     topLines.push('bypass_hook_trust = true');
     added.push('bypass_hook_trust');
   }
-  // 2.0.49(2026-10-27): 코덱스는 중계기를 주소 직접 지정으로 거친다(웹소켓 끔) — 사연은 lib/shims.mjs CODEX_PROVIDER_*.
-  // 사용자가 이미 다른 provider 를 골라 두었으면 건드리지 않는다(검사 13 이 알려 준다).
-  if (!usesOfficial(ctx) && !hasTopKey(text, 'model_provider')) {
-    topLines.push(`model_provider = ${tomlString(CODEX_PROVIDER_ID)}`);
-    added.push('model_provider');
-  }
   if (topLines.length) {
     const block = `${topLines.join('\n')}\n`;
     text = text.length === 0 ? block : `${block}${text.startsWith('\n') ? text : `\n${text}`}`;
@@ -1461,12 +1438,6 @@ function writeCodexConfig(ctx, specs, { fs, root, log }) {
       text = `${endWithBlankLine(text)}[features]\n${line}\n`;
       added.push('features.multi_agent');
     }
-  }
-
-  // ── [model_providers.iris] — 중계기 주소 + 웹소켓 끔. 표가 이미 있으면 그대로 둔다.
-  if (!usesOfficial(ctx) && !hasTable(text, `model_providers.${CODEX_PROVIDER_ID}`)) {
-    text = `${endWithBlankLine(text)}[model_providers.${CODEX_PROVIDER_ID}]\n${CODEX_PROVIDER_LINES.join('\n')}\n`;
-    added.push(`model_providers.${CODEX_PROVIDER_ID}`);
   }
 
   // ── [windows] sandbox — 코덱스 0.154 는 윈도에서 첫 실행 때 "관리자 권한 샌드박스"를 만들려다
@@ -1533,7 +1504,7 @@ function recordConfigChange({ fs, root, file, before, added, ctx, log }) {
     const prevProvider = before ? topModelProvider(before.toString('utf8')) : null;
     const entry = {
       at, installer: ctx?.lock?.package?.version ?? null, file: path.relative(root, file), added,
-      ...(added.includes('model_provider') ? { connection: { from: prevProvider ?? 'openai(코덱스 기본)', to: CODEX_PROVIDER_ID, note: '이 전에 만든 코덱스 대화는 IRIS 창이 재개할 때 연결 이름을 맞춘다(IRIS 창 2.98+)' } } : {}),
+      ...(added.includes('model_provider') ? { connection: { from:prevProvider, to:'openai', note:'공식 프로그램의 계정을 사용합니다.' } } : {}),
       backup: backup ? path.relative(root, backup) : null,
     };
     fs.appendFileSync(path.join(dir, 'history.jsonl'), `${JSON.stringify(entry)}\n`, 'utf8');
@@ -1628,4 +1599,26 @@ async function detectApps(ctx, { log }) {
     log(`[adapters] 오피스·한컴 유무를 확인하지 못했습니다(${e?.message ?? e})`);
   }
   return out;
+}
+
+// Only the exact template written by earlier installers is ours. Leave all user-defined providers unchanged.
+export function retireInstalledProvider(text) {
+  const legacy = ['[model_providers.iris]','name = "OpenAI"','base_url = "http://127.0.0.1:3456/backend-api/codex"',
+    'wire_api = "responses"','requires_openai_auth = true','supports_websockets = false'];
+  const lines=text.match(/[^\n]*\n|[^\n]+$/g)||[];
+  const clean=lines.map(l=>l.replace(/\r?\n$/,''));
+  const ix=clean.indexOf(legacy[0]);
+  if(ix<0 || clean.lastIndexOf(legacy[0])!==ix || !legacy.every((s,j)=>s===clean[ix+j]))return text;
+  if(/'''|"""/.test(text))return text;
+  const start=clean.findIndex(s=>/^\s*\[/.test(s));
+  const sel=clean.findIndex(s=>s==='model_provider = "iris"');
+  if(sel<0 || sel>=start)return text;
+  for (const line of clean.slice(ix+legacy.length)){
+    if (/^\s*\[/.test(line))break;
+    if (line.trim() && !/^\s*#/.test(line)) return text;
+  }
+  if(clean.some((s,i)=>i!==sel && /^\s*model_provider\s*=\s*["']iris["']/.test(s))) return text;
+  lines[sel]=lines[sel].replace('"iris"','"openai"');
+  lines.splice(ix,legacy.length);
+  return lines.join('');
 }

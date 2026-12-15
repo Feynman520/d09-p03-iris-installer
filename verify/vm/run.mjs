@@ -127,28 +127,15 @@ function judgeBaseline(ev) {
   }
   const fail = ev.diagnostics.checks?.summary?.fail ?? -1;
   if (fail !== 0) return { ok: false, reason: `검사 실패 ${fail}건` };
-  // 2026-09-17(S13 몫): 운전기가 로그인 없이 중계기 시작을 밟은 결과. 있으면 반드시 통과해야 한다 —
-  // 2.0.4~2.0.8 이 실제 PC 의 ⑦에서만 터진 결함(proxy.port 누락·시작 스크립트 파이프 대기)을 잡는 자리.
-  const relay = judgeRelayProbe(ev);
-  if (!relay.ok) return relay;
-  return { ok: true, reason: `9단계 완료 · 검사 실패 0건 · 대기 ${ev.diagnostics.checks?.summary?.pending ?? 0}건${relay.reason ? ` · ${relay.reason}` : ''}` };
+  const gate=judgeGateProbe(ev);
+  if(!gate.ok)return gate;
+  return {ok:true,reason:`9단계 완료 · 검사 실패 0건 · 대기 ${ev.diagnostics.checks?.summary?.pending??0}건`};
 }
 
-export function judgeRelayProbe(ev) {
-  const p = ev?.drive?.relayProbe;
-  if (!p) return { ok: true, reason: '' }; // 운전기가 그 단계까지 못 갔거나 옛 운전기 — 다른 판정이 이유를 말한다
-  if (p.ok === true) return { ok: true, reason: `중계기 시작 OK(계정 ${p.accounts ?? 0})` };
-  // 2026-09-17 22:5x 실측(개발 PC 포트 3499 실험): 중계기 1.1.16 은 계정이 0이면 "No accounts configured." 를 찍고 스스로
-  // 끝난다. 시험은 사람 로그인을 못 하므로 계정 0 은 **정상 전제**다 — 여기까지 왔다는 것은 설정 파일(proxy.port)·시작
-  // 스크립트(.config 폴더·포트 검사)·동봉 node·중계기 실행 파일이 전부 맞다는 뜻이라 통과로 본다. 그 앞에서 죽는 것
-  // (DirectoryNotFound·포트 검사 거절·스크립트 없음)만 실패다.
-  // 관리 스크립트는 stderr 의 **마지막 5줄**만 문장에 싣는다 — "No accounts configured." 는 첫 줄이라 잘리고
-  // "Add an account first: / teamclaude import / teamclaude login" 만 남는다(09-18 01:27 S01 실측). 셋 다 같은 뜻.
-  const text = `${p.message ?? ''} ${p.detail ?? ''}`;
-  if (/No accounts configured|Add an account first|teamclaude import|teamclaude login/i.test(text)) {
-    return { ok: true, reason: '중계기 준비 OK(계정 0이라 시작 보류 — 로그인 뒤 시작; 설정·스크립트·실행 파일 확인됨)' };
-  }
-  return { ok: false, reason: `중계기 시작 실패: ${p.message ?? p.code ?? '까닭 없음'}` };
+export function judgeGateProbe(ev){
+  const probe=ev?.drive?.gateProbe;
+  if(probe==null)return ev?.drive?.relayProbe ? {ok:false,reason:'옛 중계기 시험이 실행되었습니다.'}:{ok:true,reason:''};
+  return probe.official===true && probe.clean===true ? {ok:true,reason:'공식 로그인 설정 확인'}:{ok:false,reason:'공식 로그인 설정을 확인하지 못했습니다.'};
 }
 
 // S05 -- SAC 켜짐. 잡는 것은 "설치가 되는가"가 아니라 "막혔을 때 안내가 실효성이

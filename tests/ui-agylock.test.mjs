@@ -207,9 +207,9 @@ test('화면 흐름 ③ (잠긴 PC): 잠긴 줄은 꺼져 있고, 억지로 켜�
 test('화면 흐름 ⑦ (열쇠가 열린 PC): 설명만 바뀌고 여전히 꺼져 있다 — 「바꾼 대로 적용」도 클로드 · 챗지피티만 보낸다', async () => {
   freshDom();
   const posts = [];
-  let relay = { state: 'pending' };
-  let logins = { claude: { state: 'waiting', cli: 'pending', relay: 'pending' }, chatgpt: { state: 'waiting', cli: 'pending', relay: 'pending' } };
-  const online = () => ({ ok: true, step: relay.state === 'done' ? 'done' : 'online', stage: 'login', net: { ok: true, blocked: [] }, claude: { state: 'done', source: 'claude.ai' }, logins, relay, now: Date.now() });
+  let verification = { state: 'pending' };
+  let logins = { claude: { state: 'waiting', cli: 'pending' }, chatgpt: { state: 'waiting', cli: 'pending' } };
+  const online = () => ({ ok: true, step: verification.state === 'done' ? 'done' : 'online', stage: 'login', net: { ok: true, blocked: [] }, claude: { state: 'done', source: 'claude.ai' }, logins, verification, now: Date.now() });
   globalThis.fetch = async (p, opts = {}) => {
     const method = opts.method || 'GET';
     let body = { ok: true };
@@ -219,8 +219,8 @@ test('화면 흐름 ⑦ (열쇠가 열린 PC): 설명만 바뀌고 여전히 꺼
     else if (p === '/api/report') body = { ok: true, handoff: { subscriptions: ['claude'], leadAgent: 'claude' }, pendingCapabilities: [] };
     else if (method === 'POST') {
       posts.push({ p, body: opts.body });
-      if (p === '/api/online/choice') { logins = { claude: { state: 'done', cli: 'done', relay: 'done' }, chatgpt: { state: 'not-needed' } }; body = { ok: true, subscriptions: ['claude'], leadAgent: 'claude', restarted: false }; }
-      if (p === '/api/online/relay') { relay = { state: 'done', accounts: 1 }; }
+      if (p === '/api/online/choice') { logins = { claude: { state: 'done', cli: 'done' }, chatgpt: { state: 'not-needed' } }; body = { ok: true, subscriptions: ['claude'], leadAgent: 'claude', restarted: false }; }
+      if (p === '/api/online/verify') { verification = { state: 'done', accounts: 1 }; }
     }
     return { status: 200, json: async () => body };
   };
@@ -245,7 +245,7 @@ test('화면 흐름 ⑦ (열쇠가 열린 PC): 설명만 바뀌고 여전히 꺼
 
   // 남은 구독(클로드)이 끝났으니 계정 연결 → 완료 화면. 넘어가는 판정은 Antigravity 를 모른다.
   await until(() => els.get('card-done').hidden === false, '⑧ 완료 화면');
-  assert.ok(posts.some((x) => x.p === '/api/online/relay'));
+  assert.ok(posts.some((x) => x.p === '/api/online/verify'));
   assert.doesNotMatch(els.get('report-body')?.innerHTML ?? '', /antigravity/i);
   for (const [id, el] of els) if (/^(report|done|summary)/.test(id)) assert.doesNotMatch(`${el.innerHTML} ${el.textContent}`, /antigravity/i, id);
 });

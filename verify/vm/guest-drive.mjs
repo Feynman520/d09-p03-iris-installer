@@ -275,28 +275,12 @@ async function main() {
     result.online = await waitForOnlineStop();
     note('online-stop', { stage: result.online?.stage, net: result.online?.net ?? null, claude: result.online?.claude ?? null });
     // 🔴 `/api/online/login` 은 절대 부르지 않는다(사람만 할 수 있는 구독 로그인).
-    // 2026-09-17 추가(S13 몫): 로그인 없이도 **중계기 시작**은 밟는다 — 2.0.4~2.0.8 이 실제 PC 의
-    // ⑦에서만 세 번 연속 터진 까닭이 바로 이 단계를 시험이 한 번도 밟지 않아서였다(중계기 설정
-    // proxy.port 누락, 시작 스크립트 파이프 대기). `/api/online/relay` 는 로그인 상태를 묻지 않고
-    // 중계기를 띄워 건강 확인까지 한다. 오프라인(net 차단)에서도 로컬 중계기는 뜰 수 있어 시도한다.
-    try {
-      // 중계기 시작은 관리 스크립트 한도(90초)+건강 확인까지 2분 넘게 걸릴 수 있다 — 요청 한도 4분.
-      const relay = await post('/api/online/relay', {}, { timeoutMs: 4 * 60 * 1000 });   // { status, json } — Response 가 아니다
-      const body = relay.json ?? {};
-      const status = await getJson('/api/online/status').catch(() => null);
-      result.relayProbe = {
-        status: relay.status,
-        ok: body?.ok === true,
-        code: body?.code ?? null,
-        message: body?.message ?? status?.relay?.message ?? null,
-        detail: status?.relay?.detail ?? null,
-        accounts: status?.relay?.accounts ?? null,
-      };
-      note('relay-probe', { ok: result.relayProbe.ok, code: result.relayProbe.code, message: result.relayProbe.message });
-    } catch (e) {
-      result.relayProbe = { status: null, ok: false, code: 'E-PROBE', message: String(e?.message ?? e), detail: null };
-      note('relay-probe', { ok: false, error: String(e?.message ?? e) });
-    }
+    // 사람의 로그인 없이도 새 버전이 이전 연결을 호출하지 않는지 기록한다.
+    result.gateProbe = {
+      official: result.online?.official === true,
+      clean: result.online && !('relay' in result.online) && !('longKey' in result.online),
+    };
+    note('gate-probe',result.gateProbe);
   }
 
   try { result.report = await getJson('/api/report'); } catch (e) { result.errors.push(`report: ${String(e?.message ?? e)}`); }

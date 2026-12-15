@@ -13,10 +13,9 @@ import {
   checkConfig, checkDesktop, checkOntology, checkReceiptIdempotent, checkEdge,
   checkSkeleton, checkStructure, checkRelayRoute, checkRelayCodex, tomlSanity, mcpInitialize, collectMcpServers,
   scanCardIds, recordedPaths, resolveExe, installStartedAt, batchWrap,
-  allowedDesktopFiles, allowedDoctorShortcuts, resolveStartMenuDir,
+  allowedDesktopFiles,
 } from '../installer/setup/checks.mjs';
 import { writeReceipt, newReceiptV2 } from '../installer/lib/receipt.mjs';
-import { CODEX_PROVIDER_ID, CODEX_PROVIDER_LINES } from '../installer/lib/shims.mjs';
 
 const tmp = fs.mkdtempSync(path.join(process.env.IRIS_TEST_TMP || os.tmpdir(), 't18c-'));
 after(() => { fs.rmSync(tmp, { recursive: true, force: true }); });
@@ -53,26 +52,17 @@ function ctxFor(root, extra = {}) {
   };
 }
 
-// 검사 12 의 배선 4곳 중 파일 셋(심·소환하기·영수증 env)을 통과 상태로 놓는다.
-function wireRelay(root, receipt) {
-  const line = 'set "ANTHROPIC_BASE_URL=http://127.0.0.1:3456"';
-  write(path.join(root, '_agent', 'shared', 'shims', 'claude.cmd'), `@echo off\r\n${line}\r\n`);
-  write(path.join(root, '소환하기.cmd'), `@echo off\r\n${line}\r\n`);
-  if (receipt) receipt.env = { ...(receipt.env ?? {}), ANTHROPIC_BASE_URL: 'http://127.0.0.1:3456', applied: false };
-}
-
-// 중계기 흉내: /teamclaude/status 는 계정 목록, /v1/messages 는 지정한 응답.
-function fakeRelay({ accounts = [], probe = { status: 200, body: { id: 'msg_1' } } } = {}) {
-  const calls = [];
-  const fetchImpl = async (url, init = {}) => {
-    calls.push({ url: String(url), method: init.method ?? 'GET' });
-    if (String(url).endsWith('/teamclaude/status')) {
-      return { ok: true, status: 200, json: async () => ({ accounts }), text: async () => '' };
-    }
-    const body = JSON.stringify(probe.body ?? {});
-    return { ok: probe.status >= 200 && probe.status < 300, status: probe.status, json: async () => JSON.parse(body), text: async () => body };
-  };
-  return { fetchImpl, calls };
+import {agentShim} from '../installer/lib/shims.mjs';
+function wireOfficial(root,receipt){
+  write(path.join(root,'_agent','setup','iris-gate-mode.json'),{version:1,mode:'official'});
+  const shared=path.join(root,'_agent','shared');
+  for(const name of ['official-cli','official-gate','official-mode','official-runtime','official-sessions','official-records','official-tool'])
+    write(path.join(shared,'tools','face','daemon',name+'.mjs'),'// fixture');
+  for(const name of ['codex','claude']){
+    write(path.join(shared,'tools',name,name+'.cmd'),'@echo off');
+    write(path.join(shared,'shims',name+'.cmd'),agentShim(name));
+  }
+  if(receipt)receipt.env={gateMode:'official'};
 }
 
 // ---------------------------------------------------------------------------
@@ -256,7 +246,7 @@ test('검사4: 훅 스크립트를 각각 파워셸 파서·py_compile·node --c
   write(path.join(root, '_agent', 'claude', 'scripts', 'guard-iris-path.py'), '# py');
   write(path.join(root, '_ontology', 'check_fresh.py'), '# py');
   // 2.0.65: 세션 시작 훅으로 걸리는 로그인 열쇠 알림 스크립트
-  write(path.join(root, '_agent', 'shared', 'tools', 'iris-auth', 'status.mjs'), '// mjs');
+  write(path.join(root, '_agent', 'shared', 'tools', 'face', 'daemon', 'official-tool.mjs'), '// mjs');
   const calls = [];
   const c = await checkHooks(ctxFor(root, {
     run: async (exe, args) => { calls.push({ exe: path.basename(exe), args }); return { code: 0, out: '', err: '' }; },
@@ -266,7 +256,7 @@ test('검사4: 훅 스크립트를 각각 파워셸 파서·py_compile·node --c
   assert.equal(calls[0].exe, 'powershell');
   assert.match(calls[0].args[2], /Parser\]::ParseFile/);
   assert.deepEqual(calls[1].args.slice(-3, -1), ['-m', 'py_compile']);
-  assert.deepEqual(calls[3].args.slice(-2), ['--check', path.join(root, '_agent', 'shared', 'tools', 'iris-auth', 'status.mjs')], '.mjs 훅은 문법만 본다(--check) — 돌리면 상태 파일을 쓴다');
+  assert.deepEqual(calls[3].args.slice(-2), ['--check', path.join(root, '_agent', 'shared', 'tools', 'face', 'daemon', 'official-tool.mjs')], '.mjs 훅은 문법만 본다(--check) — 돌리면 상태 파일을 쓴다');
   assert.match(c.detail, /4개 전부 문법 정상/);
 });
 
@@ -286,23 +276,6 @@ test('검사4: 새 설치에는 계정 확인 도구가 있어야 하며 옛 열
   const missing=await checkHooks(ctx);
   assert.equal(missing.status,'fail');
   assert.match(missing.detail,/official-tool[.]mjs/);
-});
-
-test('검사4: 로그인 열쇠 알림 스크립트(status.mjs)가 없거나 문법이 깨졌으면 잡는다', async () => {
-  const root = newRoot('hooks-auth');
-  write(path.join(root, '_agent', 'claude', 'scripts', 'block-blanket-kill.ps1'), '# ps');
-  write(path.join(root, '_agent', 'claude', 'scripts', 'guard-iris-path.py'), '# py');
-  write(path.join(root, '_ontology', 'check_fresh.py'), '# py');
-  const ok = async () => ({ code: 0, out: '', err: '' });
-  const missing = await checkHooks(ctxFor(root, { run: ok }));
-  assert.equal(missing.status, 'fail');
-  assert.match(missing.detail, /status\.mjs\(파일이 없습니다\)/);
-  write(path.join(root, '_agent', 'shared', 'tools', 'iris-auth', 'status.mjs'), 'import {');
-  const broken = await checkHooks(ctxFor(root, {
-    run: async (exe, args) => (args.includes('--check') ? { code: 1, out: '', err: 'SyntaxError: Unexpected end of input' } : { code: 0, out: '', err: '' }),
-  }));
-  assert.equal(broken.status, 'fail');
-  assert.match(broken.detail, /status\.mjs\(문법 오류/);
 });
 
 test('배치 파일(.cmd 심)은 cmd.exe 를 거쳐 띄운다(윈도 Node 의 spawn EINVAL 회피)', async () => {
@@ -512,224 +485,6 @@ test('검사6: 이 사용자 바탕화면의 허용 바로가기(IRIS.lnk)는 �
   assert.equal(c.outside.length, 0);
 });
 
-// ---------------------------------------------------------------------------
-// 2.0.66 — 「IRIS Doctor」 바로가기(바탕화면 + 시작 메뉴). 이 허용이 빠지면 새 설치가 검사 6 에서 멈춘다.
-// 허용은 좁게: 설치기가 만든 **정확한 두 경로**만(시작 메뉴 폴더 전체 · 이름만 같은 다른 자리는 여전히 실패).
-// ---------------------------------------------------------------------------
-
-// 실행기 단계(⑤-7)가 남기는 기록 모양 그대로.
-function relayWithDoctor(desktopLnk, startMenuLnk, extra = {}) {
-  return {
-    startedAt: new Date(Date.now() - 60000).toISOString(),
-    recorded: {
-      desktopShortcut: { status: 'created', path: extra.irisLnk ?? null, detail: extra.irisLnk ?? null },
-      doctorShortcut: {
-        status: 'created',
-        desktop: desktopLnk ? { ok: true, path: desktopLnk } : { ok: false, path: null, cause: extra.cause ?? 'access denied' },
-        startMenu: startMenuLnk ? { ok: true, path: startMenuLnk } : { ok: false, path: null, cause: extra.cause ?? 'access denied' },
-      },
-    },
-  };
-}
-
-test('검사6 (2.0.66): 허용 이름 — 「IRIS」 바로가기에 더해 「<이름> Doctor.lnk」 · 「IRIS Doctor.lnk」', () => {
-  const root = path.join(tmp, 'names', 'IRIS-연습');
-  assert.deepEqual([...allowedDoctorShortcuts(root)], ['IRIS-연습 Doctor.lnk', 'IRIS Doctor.lnk']);
-  assert.deepEqual([...allowedDoctorShortcuts(path.join(tmp, 'names', 'IRIS'))], ['IRIS Doctor.lnk']);
-  const all = [...allowedDesktopFiles(root)];
-  assert.deepEqual(all.slice(0, 3), ['IRIS-연습.lnk', 'IRIS.lnk', 'desktop.ini'], '앞의 셋은 2.0.65 그대로(화면 글이 첫째 이름을 쓴다)');
-  for (const n of allowedDoctorShortcuts(root)) assert.ok(all.includes(n));
-});
-
-test('검사6 (2.0.66): 새 설치 — 바탕화면에 「IRIS」 와 「IRIS Doctor」 가 새로 생기고 시작 메뉴에도 Doctor 바로가기가 기록돼 있으면 통과', async () => {
-  const root = newRoot('doctor-ok');
-  const desktop = path.join(tmp, `desk-${seq}`); const programs = path.join(tmp, `programs-${seq}`);
-  write(path.join(desktop, 'IRIS.lnk'), 'shortcut');
-  write(path.join(desktop, 'IRIS Doctor.lnk'), 'shortcut');
-  write(path.join(programs, 'IRIS Doctor.lnk'), 'shortcut');
-  const ctx = ctxFor(root, {
-    desktopDir: desktop,
-    startMenuDir: programs,
-    receipt: { schema: 2, setup: { relay: relayWithDoctor(path.join(desktop, 'IRIS Doctor.lnk'), path.join(programs, 'IRIS Doctor.lnk'), { irisLnk: path.join(desktop, 'IRIS.lnk') }) } },
-  });
-  const c = await checkDesktop(ctx);
-  assert.equal(c.status, 'pass', c.detail);
-  assert.deepEqual(c.strays, []); assert.deepEqual(c.outside, []);
-  // 영혼 이름이 다른 연습 설치: 그 이름의 Doctor 바로가기도 같은 규칙
-  const root2 = path.join(tmp, `practice-${seq += 1}`, 'IRIS-연습');
-  fs.mkdirSync(path.join(root2, '_agent', 'setup'), { recursive: true });
-  write(path.join(desktop, 'IRIS-연습 Doctor.lnk'), 'shortcut');
-  const c2 = await checkDesktop(ctxFor(root2, { desktopDir: desktop, startMenuDir: programs, receipt: { schema: 2, setup: { relay: relayWithDoctor(path.join(desktop, 'IRIS-연습 Doctor.lnk'), path.join(programs, 'IRIS-연습 Doctor.lnk')) } } }));
-  assert.equal(c2.status, 'pass', c2.detail);
-});
-
-// 2.0.69(2026-12-02 사용자 결정 "바탕화면 바로가기 Doctor 는 필요없음 · 이미 깔린 사람은 그대로 둠") — 영구 시험.
-// 새 설치의 기록은 바탕화면 쪽이 "없음(absent)"이고, 옛 판이 만든 바탕화면 것이 남은 PC 는 "그대로 둠(kept)"이다. 둘 다 검사 6 을 통과해야 한다.
-test('검사6 (2.0.69): 새 설치 — 바탕화면에는 「IRIS」 하나, Doctor 바로가기는 시작 메뉴에만 기록돼 있으면 통과', async () => {
-  const root = newRoot('doctor-menu-only');
-  const desktop = path.join(tmp, `desk-${seq}`); const programs = path.join(tmp, `programs-${seq}`);
-  write(path.join(desktop, 'IRIS.lnk'), 'shortcut');
-  write(path.join(programs, 'IRIS Doctor.lnk'), 'shortcut');
-  const relay = {
-    startedAt: new Date(Date.now() - 60000).toISOString(),
-    recorded: {
-      desktopShortcut: { status: 'created', path: path.join(desktop, 'IRIS.lnk'), detail: path.join(desktop, 'IRIS.lnk') },
-      doctorShortcut: { status: 'created', desktop: { ok: false, path: null, absent: true }, startMenu: { ok: true, path: path.join(programs, 'IRIS Doctor.lnk') } },
-    },
-  };
-  const c = await checkDesktop(ctxFor(root, { desktopDir: desktop, startMenuDir: programs, receipt: { schema: 2, setup: { relay } } }));
-  assert.equal(c.status, 'pass', c.detail);
-  assert.deepEqual(c.strays, []); assert.deepEqual(c.outside, []);
-});
-
-test('검사6 (2.0.69): 옛 판(2.0.66 ~ 2.0.68)이 만든 바탕화면 「IRIS Doctor」 가 남아 있는 PC 의 업데이트도 통과 — 그 바로가기는 "그대로 둠"으로 기록되고 여전히 허용된 자리다', async () => {
-  const root = newRoot('doctor-old-desktop');
-  const desktop = path.join(tmp, `desk-${seq}`); const programs = path.join(tmp, `programs-${seq}`);
-  write(path.join(desktop, 'IRIS.lnk'), 'shortcut');
-  write(path.join(desktop, 'IRIS Doctor.lnk'), 'shortcut');
-  write(path.join(programs, 'IRIS Doctor.lnk'), 'shortcut');
-  const relay = {
-    startedAt: new Date(Date.now() - 60000).toISOString(),
-    recorded: {
-      desktopShortcut: { status: 'created', path: path.join(desktop, 'IRIS.lnk'), detail: path.join(desktop, 'IRIS.lnk') },
-      doctorShortcut: {
-        status: 'kept',
-        desktop: { ok: true, path: path.join(desktop, 'IRIS Doctor.lnk'), kept: true },
-        startMenu: { ok: true, path: path.join(programs, 'IRIS Doctor.lnk'), kept: true },
-      },
-    },
-  };
-  const c = await checkDesktop(ctxFor(root, { desktopDir: desktop, startMenuDir: programs, receipt: { schema: 2, setup: { relay } } }));
-  assert.equal(c.status, 'pass', c.detail);
-  assert.deepEqual(c.strays, []); assert.deepEqual(c.outside, []);
-  assert.ok(allowedDesktopFiles(root).includes('IRIS Doctor.lnk'), '허용 이름에서 Doctor 바로가기를 빼지 않았다(빼면 옛 PC 가 검사 6 에서 멈춘다)');
-});
-
-test('검사6 (2.0.66): Doctor 바로가기의 허용은 정확한 두 경로뿐 — 시작 메뉴의 다른 파일 · 하위 폴더 · 다른 폴더의 같은 이름 · 다른 사용자는 "폴더 밖 쓰기"', async () => {
-  const root = newRoot('doctor-narrow');
-  const desktop = path.join(tmp, `desk-${seq}`); const programs = path.join(tmp, `programs-${seq}`);
-  fs.mkdirSync(desktop, { recursive: true }); fs.mkdirSync(programs, { recursive: true });
-  const check = async (paths) => checkDesktop(ctxFor(root, { desktopDir: desktop, startMenuDir: programs, receipt: { schema: 2, setup: { relay: { startedAt: new Date().toISOString(), recorded: { files: { created: paths } } } } } }));
-  // 정확한 둘 → 통과
-  let c = await check([path.join(desktop, 'IRIS Doctor.lnk'), path.join(programs, 'IRIS Doctor.lnk')]);
-  assert.equal(c.status, 'pass', c.detail);
-  // 대소문자만 다른 것은 같은 경로(윈도우)
-  c = await check([path.join(programs.toUpperCase(), 'iris doctor.LNK')]);
-  assert.equal(c.status, 'pass', c.detail);
-  // 하나씩 어긋난 것 → 전부 실패
-  const bad = [
-    path.join(programs, 'IRIS.lnk'),                         // 시작 메뉴에는 설치기가 「IRIS」 를 만들지 않는다
-    path.join(programs, 'Other.lnk'),                        // 시작 메뉴 폴더 전체를 허용하지 않는다
-    path.join(programs, 'IRIS', 'IRIS Doctor.lnk'),          // 하위 폴더
-    path.join(desktop, 'sub', 'IRIS Doctor.lnk'),            // 바탕화면의 하위 폴더
-    path.join(tmp, `elsewhere-${seq}`, 'IRIS Doctor.lnk'),   // 이름만 같은 다른 자리
-    path.join(programs, 'IRIS Doctor.lnk.bak'),              // 비슷한 이름
-    path.join(`${programs}-old`, 'IRIS Doctor.lnk'),         // 이름이 비슷한 옆 폴더
-  ];
-  for (const p of bad) {
-    c = await check([p]);
-    assert.equal(c.status, 'fail', `허용되면 안 된다: ${p}`);
-    assert.equal(c.outside.length, 1, p);
-  }
-  // 정확한 둘 + 어긋난 하나 → 어긋난 하나만 잡힌다
-  c = await check([path.join(desktop, 'IRIS Doctor.lnk'), path.join(programs, 'IRIS Doctor.lnk'), bad[1]]);
-  assert.equal(c.status, 'fail'); assert.equal(c.outside.length, 1);
-});
-
-test('검사6 (2.0.66): 바로가기를 못 만든 설치도 통과한다 — 실패한 까닭(경로가 섞인 오류 글)은 감사 대상이 아니다 · 바탕화면에 허용되지 않은 다른 새 파일은 여전히 실패', async () => {
-  const root = newRoot('doctor-failed');
-  const desktop = path.join(tmp, `desk-${seq}`); const programs = path.join(tmp, `programs-${seq}`);
-  fs.mkdirSync(desktop, { recursive: true });
-  // 정화 규칙에 걸리지 않게 가짜 경로는 조각으로 짓는다
-  const cause = `Access to the path '${['C:', 'Users', '누군가', 'Desktop', 'IRIS Doctor.lnk'].join('\\')}' is denied.`;
-  let c = await checkDesktop(ctxFor(root, { desktopDir: desktop, startMenuDir: programs, receipt: { schema: 2, setup: { relay: relayWithDoctor(null, null, { cause }) } } }));
-  assert.equal(c.status, 'pass', c.detail);
-  write(path.join(desktop, 'IRIS Doctor 사본.lnk'), 'x');
-  c = await checkDesktop(ctxFor(root, { desktopDir: desktop, startMenuDir: programs, receipt: { schema: 2, setup: { relay: relayWithDoctor(null, null, { cause }) } } }));
-  assert.equal(c.status, 'fail');
-  assert.deepEqual(c.strays.map((s) => s.name), ['IRIS Doctor 사본.lnk']);
-});
-
-// 2026-11-28 코드 검토(고치면 좋음): 바탕화면 조회에 실패했을 때의 대비가 프로필 아래 **어느 깊이든** 이름이 Desktop 인 폴더를 받아 줬다.
-test('검사6 (2.0.66): 바탕화면 폴더를 찾지 못했을 때의 대비도 한 경로뿐 — <이 사용자 프로필>\\Desktop 바로 아래만, 중첩된 Desktop 은 "폴더 밖 쓰기"', async () => {
-  const root = newRoot('doctor-fallback');
-  const home = path.join(tmp, `home-${seq}`);
-  const programs = path.join(tmp, `programs-${seq}`);
-  // 윈도우가 바탕화면 자리를 답하지 않는 PC(빈 답)를 흉내 낸다
-  const check = async (paths) => checkDesktop(ctxFor(root, {
-    desktopDir: null, startMenuDir: programs, run: async () => ({ code: 1, out: '', err: 'timeout' }),
-    env: { PATH: 'C:\\windows', USERPROFILE: home },
-    receipt: { schema: 2, setup: { relay: { startedAt: new Date().toISOString(), recorded: { files: { created: paths } } } } },
-  }));
-  let c = await check([path.join(home, 'Desktop', 'IRIS Doctor.lnk')]);
-  assert.equal(c.status, 'pass', c.detail);
-  c = await check([path.join(home.toUpperCase(), 'DESKTOP', 'iris doctor.lnk')]);
-  assert.equal(c.status, 'pass', `대소문자만 다른 같은 경로: ${c.detail}`);
-  for (const bad of [
-    path.join(home, 'backup', 'Desktop', 'IRIS Doctor.lnk'),          // 프로필 아래 더 깊은 Desktop
-    path.join(home, 'Desktop', 'sub', 'IRIS Doctor.lnk'),             // 바탕화면의 하위 폴더
-    path.join(home, 'Desktop', 'Desktop', 'IRIS Doctor.lnk'),
-    path.join(`${home}-other`, 'Desktop', 'IRIS Doctor.lnk'),         // 이름이 비슷한 다른 프로필
-    path.join(home, 'OneDrive', 'Desktop', 'IRIS Doctor.lnk'),        // 옮겨진 바탕화면은 윈도우가 답해 줄 때만 안다
-  ]) {
-    c = await check([bad]);
-    assert.equal(c.status, 'fail', `허용되면 안 된다: ${bad}`);
-    assert.equal(c.outside.length, 1, bad);
-  }
-  // 「IRIS」 바로가기의 대비 규칙은 2.0.65 그대로다(이 수정이 건드리지 않는다)
-  c = await check([path.join(home, 'Desktop', 'IRIS.lnk')]);
-  assert.equal(c.status, 'pass', c.detail);
-
-  // 바탕화면이 옮겨진 PC(OneDrive)에서 조회까지 실패한 때: 실행기 단계가 기록한 「IRIS」 바로가기와 **같은 폴더**의 Doctor 바로가기는
-  // 정상 설치의 것이다(둘은 같은 물음으로 같은 폴더에 만든다) — 이것까지 막으면 새 설치가 검사 6 에서 멈춘다.
-  const moved = path.join(home, 'OneDrive', 'Desktop');
-  const withIris = async (doctorLnk) => checkDesktop(ctxFor(root, {
-    desktopDir: null, startMenuDir: programs, run: async () => ({ code: 1, out: '', err: 'timeout' }),
-    env: { PATH: 'C:\\windows', USERPROFILE: home },
-    receipt: { schema: 2, setup: { relay: { startedAt: new Date().toISOString(), recorded: {
-      desktopShortcut: { status: 'created', path: path.join(moved, 'IRIS.lnk'), detail: null },
-      doctorShortcut: { status: 'created', desktop: { ok: true, path: doctorLnk }, startMenu: { ok: true, path: path.join(programs, 'IRIS Doctor.lnk') } },
-    } } } },
-  }));
-  c = await withIris(path.join(moved, 'IRIS Doctor.lnk'));
-  assert.equal(c.status, 'pass', c.detail);
-  // 그때에도 다른 폴더(더 깊은 Desktop · 하위 폴더)는 여전히 실패
-  for (const bad of [path.join(home, 'backup', 'Desktop', 'IRIS Doctor.lnk'), path.join(moved, 'sub', 'IRIS Doctor.lnk')]) {
-    c = await withIris(bad);
-    assert.equal(c.status, 'fail', `허용되면 안 된다: ${bad}`);
-  }
-});
-
-test('검사6 (2.0.66): 시작 메뉴 폴더는 Doctor 바로가기 기록을 만났을 때에만 윈도우에 묻는다 · 답을 못 받으면 기본 자리(%APPDATA% 아래)', async () => {
-  const root = newRoot('doctor-ask');
-  const desktop = path.join(tmp, `desk-${seq}`);
-  fs.mkdirSync(desktop, { recursive: true });
-  const appData = path.join(tmp, `appdata-${seq}`);
-  const programs = path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs');
-  const asked = [];
-  const run = (answer) => async (exe, args) => { asked.push((args ?? []).join(' ')); return { code: 0, out: answer, err: '' }; };
-  const base = { desktopDir: desktop, env: { PATH: 'C:\\windows', APPDATA: appData } };
-  // 기록에 Doctor 바로가기가 없으면 묻지 않는다(2.0.65 까지의 설치 · 연습 실행)
-  let c = await checkDesktop(ctxFor(root, { ...base, run: run('X:\\never'), receipt: { schema: 2, setup: { relay: { startedAt: new Date().toISOString(), recorded: { files: { created: [path.join(desktop, 'IRIS.lnk')] } } } } } }));
-  assert.equal(c.status, 'pass', c.detail);
-  assert.equal(asked.filter((a) => /GetFolderPath\('Programs'\)/.test(a)).length, 0);
-  // 바탕화면의 Doctor 바로가기만 있을 때도 묻지 않는다
-  c = await checkDesktop(ctxFor(root, { ...base, run: run('X:\\never'), receipt: { schema: 2, setup: { relay: relayWithDoctor(path.join(desktop, 'IRIS Doctor.lnk'), null) } } }));
-  assert.equal(c.status, 'pass', c.detail);
-  assert.equal(asked.filter((a) => /GetFolderPath\('Programs'\)/.test(a)).length, 0);
-  // 시작 메뉴 기록이 있으면 한 번 묻고, 그 답과 정확히 같은 폴더일 때만 허용
-  const real = path.join(tmp, `asked-programs-${seq}`);
-  c = await checkDesktop(ctxFor(root, { ...base, run: run(`${real}\r\n`), receipt: { schema: 2, setup: { relay: relayWithDoctor(path.join(desktop, 'IRIS Doctor.lnk'), path.join(real, 'IRIS Doctor.lnk')) } } }));
-  assert.equal(c.status, 'pass', c.detail);
-  assert.equal(asked.filter((a) => /GetFolderPath\('Programs'\)/.test(a)).length, 1);
-  // 답을 못 받으면(빈 답 · 경로가 아닌 글) 기본 자리로 본다
-  assert.equal(await resolveStartMenuDir({ env: { APPDATA: appData }, run: run('') }), programs);
-  assert.equal(await resolveStartMenuDir({ env: { APPDATA: appData }, run: run('not a path') }), programs);
-  assert.equal(await resolveStartMenuDir({ env: { APPDATA: appData }, startMenuDir: real, run: run('') }), real);
-  c = await checkDesktop(ctxFor(root, { ...base, run: run(''), receipt: { schema: 2, setup: { relay: relayWithDoctor(null, path.join(programs, 'IRIS Doctor.lnk')) } } }));
-  assert.equal(c.status, 'pass', c.detail);
-});
-
 test('검사6: 꾸러미(zip) 안 원본 경로는 "루트 밖 쓰기"로 세지 않는다', async () => {
   const root = newRoot('pkg-source');
   const zip = path.join(tmp, `zip-src-${seq}`);
@@ -924,13 +679,13 @@ function fullyPassingRoot(label) {
   write(path.join(root, '_agent', 'claude', 'scripts', 'block-blanket-kill.ps1'), '# ps');
   write(path.join(root, '_agent', 'claude', 'scripts', 'guard-iris-path.py'), '# py');
   write(path.join(root, '_ontology', 'check_fresh.py'), '# py');
-  write(path.join(root, '_agent', 'shared', 'tools', 'iris-auth', 'status.mjs'), '// mjs'); // 2.0.65: 로그인 열쇠 알림 훅의 스크립트
+  write(path.join(root, '_agent', 'shared', 'tools', 'face', 'daemon', 'official-tool.mjs'), '// mjs'); // 2.0.65: 로그인 열쇠 알림 훅의 스크립트
   write(path.join(root, '_agent', 'claude', 'plugins', 'installed_plugins.json'), {
     version: 2, plugins: { 'superpowers@iris-local': [{ installPath: path.join(root, 'cache', 'sp') }] },
   });
   write(path.join(root, 'cache', 'sp', '.claude-plugin', 'plugin.json'), { name: 'superpowers' });
   writeReceipt(root, newReceiptV2({ root, name: 'IRIS', manifest: { package: { version: '2.0.0' } }, createdBy: 't' }));
-  wireRelay(root, null);
+  wireOfficial(root, null);
   return root;
 }
 
@@ -941,7 +696,7 @@ function stageCtx(root, extra = {}) {
   }
   receipt.setup.ontology.recorded = { commands: [{ script: 'check_fresh.py', code: 0 }] };
   receipt.setup.checks = { status: 'running' };
-  wireRelay(root, receipt);
+  wireOfficial(root, receipt);
   return ctxFor(root, { receipt, desktopDir: null, ...extra });
 }
 
@@ -1024,211 +779,23 @@ test('검사 하나가 터져도 그 검사만 실패로 적고 나머지는 계
   assert.ok(res.items.some((c) => c.status === 'pass'), '나머지는 계속 돈다');
 });
 
-// ---------------------------------------------------------------------------
-// 12. 중계기 경유 (2026-09-18 네 번째 실제 PC: 코덱스 계정만 있는 중계기 + 클로드 세션 직행)
-// ---------------------------------------------------------------------------
-
-function relayRoot(label) {
-  const root = newRoot(label);
-  const receipt = { schema: 2, setup: {}, online: {} };
-  wireRelay(root, receipt);
-  return { root, receipt };
-}
-
-test('검사12: 배선 4곳 + 클로드 계정 + 살아 있는 요청 200 이면 통과(요청은 중계기로만 간다)', async () => {
-  const { root, receipt } = relayRoot('relay-ok');
-  const relay = fakeRelay({ accounts: [{ name: 'a', provider: 'anthropic' }, { name: 'c', provider: 'codex' }] });
-  const c = await checkRelayRoute(ctxFor(root, { receipt, fetch: relay.fetchImpl }));
-  assert.equal(c.status, 'pass', c.detail);
-  assert.equal(c.relay.accounts.anthropic, 1);
-  assert.equal(c.probe.status, 200);
-  assert.ok(relay.calls.every((k) => k.url.startsWith('http://127.0.0.1:3456/')), '요청은 전부 중계기 주소로만');
-  assert.match(c.detail, /살아 있는 요청 1건 통과/);
-});
-
-test('검사12: 중계기에 클로드 계정이 0개면 — 클로드 구독을 골랐으면 실패, 코덱스만 골랐으면 통과(배선은 맞고 요청은 보내지 않는다)', async () => {
-  const { root, receipt } = relayRoot('relay-codex-only');
-  const relay = fakeRelay({ accounts: [{ name: 'c', provider: 'codex' }] });
-  const asClaude = await checkRelayRoute(ctxFor(root, { receipt, fetch: relay.fetchImpl, choice: { subscriptions: ['claude'] } }));
-  assert.equal(asClaude.status, 'fail');
-  assert.match(asClaude.detail, /클로드 계정 0개\(코덱스 1개\)/);
-  assert.match(asClaude.detail, /claude\.ai 로그인을 추가/);
-  assert.ok(!relay.calls.some((k) => k.url.endsWith('/v1/messages')), '계정이 없으면 살아 있는 요청을 보내지 않는다');
-
-  const asCodex = await checkRelayRoute(ctxFor(root, { receipt, fetch: relay.fetchImpl, choice: { subscriptions: ['codex'] } }));
-  assert.equal(asCodex.status, 'pass', asCodex.detail);   // 설계 A': 코덱스만 고른 설치는 클로드 계정 0 이 정상
-  assert.match(asCodex.detail, /클로드 계정 0개/);
-});
-
-// ---------------------------------------------------------------------------
-// 13. 중계기 경유(코덱스) — 2.0.49(2026-10-27): config.toml provider iris(중계기 주소·웹소켓 끔) + 심에 가로채기 줄 없음
-// ---------------------------------------------------------------------------
-
-const GOOD_TOML = `model_provider = "${CODEX_PROVIDER_ID}"\n\n[model_providers.${CODEX_PROVIDER_ID}]\n${CODEX_PROVIDER_LINES.join('\n')}\n`;
-
-function codexRoot(label, { shimLines = ['set "CODEX_HOME=%~dp0..\\..\\codex"'], toml = GOOD_TOML } = {}) {
-  const root = newRoot(label);
-  const receipt = { schema: 2, setup: {}, online: {} };
-  wireRelay(root, receipt);
-  write(path.join(root, '_agent', 'shared', 'shims', 'codex.cmd'), `@echo off\r\n${shimLines.join('\r\n')}\r\n`);
-  if (toml != null) write(path.join(root, '_agent', 'codex', 'config.toml'), toml);
-  return { root, receipt };
-}
-
-test('검사13: provider iris(중계기 주소·웹소켓 끔) + 심에 가로채기 줄 없음 + 코덱스 계정 = 통과', async () => {
-  const { root, receipt } = codexRoot('codex-ok');
-  const relay = fakeRelay({ accounts: [{ name: 'c', provider: 'codex' }] });
-  const c = await checkRelayCodex(ctxFor(root, { receipt, fetch: relay.fetchImpl, choice: { subscriptions: ['codex'] } }));
-  assert.equal(c.status, 'pass', c.detail);
-  assert.equal(c.wiring.shim, true);
-  assert.equal(c.wiring.provider, true);
-  assert.equal(c.relay.accounts.codex, 1);
-  assert.match(c.detail, /주소 직접 지정/);
-});
-
-test("검사13: 구독 선택값의 실제 ID 는 'chatgpt' — 그 값으로도 코덱스 검사가 돈다", async () => {
-  const { root, receipt } = codexRoot('codex-chatgpt-id');
-  const relay = fakeRelay({ accounts: [{ name: 'c', provider: 'codex' }] });
-  const c = await checkRelayCodex(ctxFor(root, { receipt, fetch: relay.fetchImpl, choice: { subscriptions: ['chatgpt'] } }));
-  assert.equal(c.status, 'pass', c.detail);
-  assert.notEqual(c.skipped, 'no-codex');
-});
-
-test('검사13: 코덱스를 고르지 않은 설치는 해당 없음으로 통과(아무 요청도 보내지 않는다)', async () => {
-  const { root, receipt } = relayRoot('codex-skip');
-  const relay = fakeRelay({ accounts: [{ name: 'a', provider: 'anthropic' }] });
-  const c = await checkRelayCodex(ctxFor(root, { receipt, fetch: relay.fetchImpl, choice: { subscriptions: ['claude'] } }));
-  assert.equal(c.status, 'pass');
-  assert.equal(c.skipped, 'no-codex');
-  assert.equal(relay.calls.length, 0);
-});
-
-test('검사13: 옛 가로채기 줄·provider 없음·웹소켓 켬·코덱스 계정 0개면 실패, 중계기가 없으면 대기', async () => {
-  const relay = fakeRelay({ accounts: [{ name: 'c', provider: 'codex' }] });
-  const run = (o) => checkRelayCodex(ctxFor(o.root, { receipt: o.receipt, fetch: relay.fetchImpl, choice: { subscriptions: ['codex'] } }));
-
-  const stale = await run(codexRoot('codex-stale-shim', { shimLines: ['set "HTTPS_PROXY=http://127.0.0.1:3456"', 'set "SSL_CERT_FILE=x.pem"'] }));
-  assert.equal(stale.status, 'fail');
-  assert.match(stale.detail, /옛 가로채기 줄\(HTTPS_PROXY, SSL_CERT_FILE\)/);
-
-  const noProv = await run(codexRoot('codex-no-provider', { toml: '[features]\nmulti_agent = true\n' }));
-  assert.equal(noProv.status, 'fail');
-  assert.match(noProv.detail, /model_provider 가 "iris" 가 아님\(없음\)/);
-
-  const other = await run(codexRoot('codex-other-provider', { toml: 'model_provider = "openai"\n' }));
-  assert.match(other.detail, /\("openai"\)/);
-
-  const wsOn = await run(codexRoot('codex-ws-on', { toml: GOOD_TOML.replace('supports_websockets = false', 'supports_websockets = true') }));
-  assert.equal(wsOn.status, 'fail');
-  assert.match(wsOn.detail, /supports_websockets = false 가 아님/);
-
-  const noToml = await run(codexRoot('codex-no-toml', { toml: null }));
-  assert.match(noToml.detail, /config\.toml 이 없음/);
-
-  const ok = codexRoot('codex-no-acct');
-  const none = fakeRelay({ accounts: [{ name: 'a', provider: 'anthropic' }] });
-  const zero = await checkRelayCodex(ctxFor(ok.root, { receipt: ok.receipt, fetch: none.fetchImpl, choice: { subscriptions: ['codex'] } }));
-  assert.equal(zero.status, 'fail');
-  assert.match(zero.detail, /코덱스 계정 0개\(클로드 1개\)/);
-  assert.match(zero.detail, /ChatGPT 로그인을 추가/);
-
-  const down = codexRoot('codex-down');
-  const d = await checkRelayCodex(ctxFor(down.root, { receipt: down.receipt, choice: { subscriptions: ['codex'] } }));
-  assert.equal(d.status, 'pending');
-  assert.match(d.detail, /중계기가 응답하지 않음/);
-});
-
-test('검사12: 신규 설치의 ⑥ — claude 심은 ⑦ 에서 내려받은 뒤 생기므로 없어도 실패가 아니라 대기(2.0.17 다섯 번째 PC)', async () => {
-  const root = newRoot('relay-fresh');
-  const receipt = { schema: 2, setup: { env: { recorded: { claudeShim: { written: false, expectedExe: null } } } }, online: {} };
-  wireRelay(root, receipt);
-  fs.rmSync(path.join(root, '_agent', 'shared', 'shims', 'claude.cmd'));   // ⑥ 시점: 심 없음, claude CLI 없음
-  const fresh = await checkRelayRoute(ctxFor(root, { receipt }));            // 중계기도 아직 없음(⑦ 뒤 시작)
-  assert.equal(fresh.status, 'pending', fresh.detail);
-  assert.equal(fresh.wiring.shim, 'deferred');
-  assert.match(fresh.detail, /⑦ 계정 연결에서 claude 를 내려받은 뒤/);
-  assert.ok(!/심이 없음/.test(fresh.detail));
-
-  // receipt 표시가 없어도 claude CLI 자체가 아직 없으면 같은 판단(업데이트 설치의 옛 영수증 대비).
-  const noFlag = await checkRelayRoute(ctxFor(root, { receipt: { schema: 2, setup: {}, online: {}, env: receipt.env } }));
-  assert.equal(noFlag.status, 'pending');
-  assert.equal(noFlag.wiring.shim, 'deferred');
-
-  // claude CLI 가 있는데 심이 없으면 진짜 문제 — 실패.
-  write(path.join(root, '_agent', 'shared', 'tools', 'claude', 'claude.cmd'), '@echo off\r\n');
-  const broken = await checkRelayRoute(ctxFor(root, { receipt: { schema: 2, setup: {}, online: {}, env: receipt.env } }));
-  assert.equal(broken.status, 'fail');
-  assert.match(broken.detail, /claude\.cmd 심이 없음/);
-});
-
-test('검사12: 심에 중계기 주소가 없으면 실패(그 길로 연 세션은 직행한다)', async () => {
-  const { root, receipt } = relayRoot('relay-shim-bad');
-  write(path.join(root, '_agent', 'shared', 'shims', 'claude.cmd'), '@echo off\r\nrem no base url\r\n');
-  const relay = fakeRelay({ accounts: [{ name: 'a', provider: 'anthropic' }] });
-  const c = await checkRelayRoute(ctxFor(root, { receipt, fetch: relay.fetchImpl }));
-  assert.equal(c.status, 'fail');
-  assert.match(c.detail, /claude\.cmd 심에 중계기 주소가 없음/);
-  assert.equal(c.wiring.shim, false);
-});
-
-test('검사12: 사용자 환경변수가 실제 적용된 설치에서 HKCU 값이 다르면 실패, 연습(applied:false)이면 기록만', async () => {
-  const { root, receipt } = relayRoot('relay-hkcu');
-  const relay = fakeRelay({ accounts: [{ name: 'a', provider: 'anthropic' }] });
-  receipt.env.applied = true;
-  const wrong = await checkRelayRoute(ctxFor(root, {
-    receipt, fetch: relay.fetchImpl, readUserEnv: async () => ({ exists: true, type: 'REG_SZ', value: 'http://localhost:9999' }),
-  }));
-  assert.equal(wrong.status, 'fail');
-  assert.match(wrong.detail, /사용자 환경변수 ANTHROPIC_BASE_URL=http:\/\/localhost:9999/);
-
-  const right = await checkRelayRoute(ctxFor(root, {
-    receipt, fetch: relay.fetchImpl, readUserEnv: async () => ({ exists: true, type: 'REG_SZ', value: 'http://127.0.0.1:3456' }),
-  }));
-  assert.equal(right.status, 'pass', right.detail);
-
-  receipt.env.applied = false;
-  const rehearsal = await checkRelayRoute(ctxFor(root, { receipt, fetch: relay.fetchImpl }));
-  assert.equal(rehearsal.status, 'pass', rehearsal.detail);
-  assert.equal(rehearsal.wiring.userEnv, 'skipped');
-});
-
-test('검사12: 중계기가 안 떠 있으면 대기(⑦ 뒤에 다시), 살아 있는 요청이 401/429 면 실패 문장에 까닭', async () => {
-  const { root, receipt } = relayRoot('relay-down');
-  const down = await checkRelayRoute(ctxFor(root, { receipt }));
-  assert.equal(down.status, 'pending');
-  assert.match(down.detail, /중계기가 응답하지 않음/);
-
-  const r401 = fakeRelay({ accounts: [{ name: 'a', provider: 'anthropic' }], probe: { status: 401, body: { error: { message: 'invalid x-api-key' } } } });
-  const c401 = await checkRelayRoute(ctxFor(root, { receipt, fetch: r401.fetchImpl }));
-  assert.equal(c401.status, 'fail');
-  assert.match(c401.detail, /계정 토큰을 넣지 않고 그대로 넘겼습니다\(401\)/);
-
-  const r429 = fakeRelay({ accounts: [{ name: 'a', provider: 'anthropic' }], probe: { status: 429, body: { error: { message: 'no account can serve claude-haiku' } } } });
-  const c429 = await checkRelayRoute(ctxFor(root, { receipt, fetch: r429.fetchImpl }));
-  assert.equal(c429.status, 'fail');
-  assert.match(c429.detail, /429: no account can serve/);
-});
-
-test('검사12·13 (2.0.31): IRIS_INSTALLER_OFFLINE=1 이면 살아 있는 중계기(3456)를 두드리지 않고 pending 으로 둔다', async () => {
-  // 이 개발 PC 처럼 진짜 중계기가 떠 있을 때 연습용 루트의 검사가 남의 중계기를 재고 CA 를 만들라 해서 '실패'로
-  // 굴렀다(verify/upgrade.mjs 첫 실행). 연습·검사 실행에서는 fetch 자체를 쓰지 않아야 한다.
-  const prev = process.env.IRIS_INSTALLER_OFFLINE;
-  process.env.IRIS_INSTALLER_OFFLINE = '1';
-  try {
-    const { root, receipt } = codexRoot('codex-offline-env');
-    const relay = fakeRelay({ accounts: [{ name: 'c', provider: 'codex' }] });
-    let fetched = 0;
-    const spy = async (...a) => { fetched += 1; return relay.fetchImpl(...a); };
-    const c13 = await checkRelayCodex(ctxFor(root, { receipt, fetch: spy, choice: { subscriptions: ['codex'] } }));
-    assert.equal(c13.status, 'pending', c13.detail);
-    const c12 = await checkRelayRoute(ctxFor(root, { receipt, fetch: spy }));
-    assert.notEqual(c12.status, 'fail', c12.detail);
-    assert.equal(fetched, 0, '오프라인 연습에서는 중계기에 요청을 보내지 않는다');
-  } finally {
-    if (prev === undefined) delete process.env.IRIS_INSTALLER_OFFLINE; else process.env.IRIS_INSTALLER_OFFLINE = prev;
+test('검사 12와 13은 선택한 공식 프로그램만 확인하고 네트워크 요청을 하지 않는다',()=>{
+  const root=fullyPassingRoot('official-clean'),ctx=stageCtx(root);
+  const no=()=>{throw new Error('unexpected network access');};
+  for(const check of [checkRelayRoute,checkRelayCodex]){
+    assert.equal(check(ctx,{fetchFn:no}).status,'pass');
+    ctx.receipt.env.TEAMCLAUDE_CONFIG='unexpected';
+    assert.equal(check(ctx,{fetchFn:no}).status,'fail');
+    delete ctx.receipt.env.TEAMCLAUDE_CONFIG;
   }
+  const shared=path.join(root,'_agent','shared');
+  fs.unlinkSync(path.join(shared,'tools','claude','claude.cmd'));
+  assert.equal(checkRelayRoute(ctx).status,'pending');
+  fs.unlinkSync(path.join(shared,'tools','codex','codex.cmd'));
+  assert.equal(checkRelayCodex(ctx).status,'fail');
+  write(path.join(shared,'shims','claude.cmd'),'foreign');
+  assert.equal(checkRelayRoute(ctx).status,'fail');
 });
-
 // ---------------------------------------------------------------------------
 // 「하루 한 번 새 판 · 공지 확인」 알림 표시(_agent\checkin\told.json) — 낱개 규칙은 tests/setup-checkin.test.mjs
 // ---------------------------------------------------------------------------

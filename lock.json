@@ -8,7 +8,7 @@
     "dest 는 영혼 루트 기준 '폴더' 경로다(POSIX 구분자). '/' 는 영혼 루트 자체."
   ],
   "schema": 2,
-  "package": { "version": "2.0.72", "gateMode": "official" },
+  "package": { "version": "2.0.73", "gateMode": "official" },
   "parts": {
     "node": {
       "kind": "url",
@@ -339,15 +339,6 @@
       "dest": "_agent/claude/tools",
       "license": "MIT",
       "note": "새 IRIS Gate에서는 사용자가 선택한 코덱스 계정을 공식 프로그램에서 확인한다. 계정을 확인할 수 없거나 그림 생성에 실패하면 멈춘다. 설치할 때는 두 파일만 교체하고 기존 사본을 남긴다."
-    },
-    "iris-doctor": {
-      "kind": "dir",
-      "source": "payload-src/tools/iris-doctor",
-      "file": "tools/iris-doctor.zip",
-      "dest": "_agent/shared/tools/iris-doctor",
-      "asciiRequired": true,
-      "license": "MIT",
-      "note": "IRIS Doctor — IRIS 가 먹통일 때 부르는 프로그램(검진 · 계정 연결 · 치료). 시작 파일 「IRIS Doctor.cmd」 → 옆 폴더의 동봉 node(..\\node\\node.exe) → iris-doctor.mjs. IRIS 창(Face daemon\\paths.mjs)과 Doctor 자신(lib\\context.mjs)이 _agent/shared/tools/iris-doctor 를 찾는다. 원본은 개발 PC 의 Doctor 저장소이고, 그 저장소의 묶는 도구(tools/pack.mjs)가 만든 묶음을 바이트 그대로 저장소 안에 두고 그쪽을 잠근다(빌드가 이 PC 를 읽지 않아 재현된다 · 시험과 지침은 싣지 않는다). 묶음 안의 manifest.json 이 파일마다 sha256 을 들고 있고 Doctor 가 시작할 때마다 자기 파일과 견주므로, 이 부품에는 include · exclude · redact 를 쓰지 않는다(바이트가 달라지면 Doctor 가 그 실행에서 치료를 시작하지 않는다) — 사본을 고칠 때는 원본에서 고쳐 다시 묶어 통째로 바꾼다(payload-src\\tools\\COPY-NOTES.md). asciiRequired = 부품 안 .ps1 둘(시작 도우미 · 프로세스 묶음)."
     },
     "ontology": {
       "kind": "dir",

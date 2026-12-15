@@ -10,7 +10,6 @@ import * as adapters from '../installer/setup/adapters.mjs';
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOOKS_SRC = path.join(REPO, 'payload-src', 'policy', 'hooks');
 // 진짜 잠금표를 그대로 쓴다: dest·entry·env 가 바뀌면 이 시험이 먼저 깨져야 한다.
-import { legacyLoginParts } from './legacy-login-parts.mjs';
 const LOCK = JSON.parse(fs.readFileSync(path.join(REPO, 'lock.json'), 'utf8'));
 
 const tmp = fs.mkdtempSync(path.join(process.env.IRIS_TEST_TMP || os.tmpdir(), 'iris-t16-adapt-'));
@@ -58,7 +57,7 @@ function makePayload(label) {
   return dir;
 }
 
-function makeCtx(label, { apps = {}, edge = true, tools = {}, precheck, gateMode='legacy' } = {}) {
+function makeCtx(label, { apps = {}, edge = true, tools = {}, precheck } = {}) {
   const root = path.join(tmp, label, 'soul-IRIS');
   fs.mkdirSync(root, { recursive: true });
   makeTools(root, tools);
@@ -68,7 +67,7 @@ function makeCtx(label, { apps = {}, edge = true, tools = {}, precheck, gateMode
     root,
     payloadDir: makePayload(label),
     manifest: { schema: 1, package: { version: '2.0.0' }, parts: {} },
-    lock: {...LOCK, package:{...LOCK.package,gateMode},parts:gateMode==='legacy'?{...LOCK.parts,...legacyLoginParts}:LOCK.parts},
+    lock: structuredClone(LOCK),
     choice: { subscriptions: ['claude'], leadAgent: 'claude' },
     precheck: precheck ?? { edge: { present: edge } },
     offline: true,
@@ -130,11 +129,12 @@ test('기존 설치를 새 IRIS Gate로 바꾸면 설치기가 추가한 알림�
   const codex=path.join(ctx.root,'_agent','codex','config.toml');
   await adapters.run(ctx);
   const settings=JSON.parse(fs.readFileSync(claude,'utf8'));
-  assert.match(JSON.stringify(settings),/iris-auth/);
+  const node=path.join(ctx.root,'_agent','shared','tools','node','node.exe');
+  const script=path.join(adapters.authToolDir(ctx.root),'status.mjs');
+  settings.hooks.SessionStart.push({matcher:'startup|resume|clear|compact',hooks:[{type:'command',command:adapters.authNoticeHookCommand(node,script),timeout:20}]});
   settings.hooks.SessionStart.push({hooks:[{type:'command',command:'my-own-hook'}]});
   fs.writeFileSync(claude,JSON.stringify(settings));
   const prior=fs.readFileSync(codex,'utf8');
-  ctx.lock.package.gateMode='official';
   await adapters.run(ctx);
   const next=fs.readFileSync(claude,'utf8');
   assert.doesNotMatch(next,/iris-auth/);
@@ -184,23 +184,9 @@ test('adapters: 빈 루트 -> 클로드 설정 5파일 + 코덱스 설정 2파�
   assert.ok(pre[1].hooks[0].command.includes(path.join(root, '_agent', 'shared', 'shims', 'python.cmd')));
   assert.ok(pre[1].hooks[0].command.includes('guard-iris-path.py'));
   const start = settings.hooks.SessionStart;
-  assert.equal(start.length, 2);
+  assert.equal(start.length,1);
   assert.ok(start[0].hooks[0].command.includes(path.join(root, '_ontology', 'check_fresh.py')));
-  // 2.0.65: 로그인 열쇠 알림 — 동봉 node 로 부품 iris-auth 의 status.mjs --hook 을 부른다(따로 둔 항목, 바깥 제한 20초)
-  assert.equal(start[1].matcher, 'startup|resume|clear|compact');
-  assert.equal(start[1].hooks.length, 1);
-  // 알리기만 하는 훅이라 어떤 경우에도 종료 코드 0 · 오류 글 없음 — 세션 시작 화면에 오류 줄을 남기지 않는다.
-  // 오래 걸려도 그렇다: 바깥 제한(20초)보다 짧은 안쪽 기다림(5초)으로 node 를 직접 끊고 0 으로 마친다.
-  // 파워셸이 뜨는 데 이미 10초(바깥의 절반)를 넘겼으면 node 를 띄우지도 않는다.
-  const notice = start[1].hooks[0].command;
-  assert.ok(notice.includes(`$p.StartInfo.FileName = '${path.join(root, '_agent', 'shared', 'tools', 'node', 'node.exe')}';`));
-  assert.ok(notice.includes(`$p.StartInfo.Arguments = '"${under(root, `${legacyLoginParts['iris-auth'].dest}/status.mjs`)}" --hook';`));
-  assert.ok(notice.includes('$p.WaitForExit(5000)') && notice.includes('$p.Kill()'));
-  assert.ok(notice.includes('if (([DateTime]::Now - $t0).TotalMilliseconds -lt 10000) { $p = New-Object'));
-  assert.ok(notice.endsWith('} catch { }; exit 0'));
-  assert.equal(start[1].hooks[0].timeout, 20);
-  // Node 를 띄우는 자리: 윈도우 인증서 목록도 믿게 — 비어 있을 때만 채운다(사용자가 정한 값은 덮지 않는다)
-  assert.ok(notice.startsWith("if (-not $env:NODE_USE_SYSTEM_CA) { $env:NODE_USE_SYSTEM_CA = '1' }; try { $ErrorActionPreference = 'Stop'; $t0 = "));
+  assert.doesNotMatch(JSON.stringify(start),/iris-auth/);
   // 2.0.42: 안 끈 배경 명령 가드(클로드 전용 Stop 훅, matcher 없음)
   const stop = settings.hooks.Stop;
   assert.equal(stop.length, 1);
@@ -222,7 +208,6 @@ test('adapters: 빈 루트 -> 클로드 설정 5파일 + 코덱스 설정 2파�
   for (const group of [...pre, start[0], ...stop]) {
     for (const h of group.hooks) assert.ok(h.command.endsWith('; exit $LASTEXITCODE'), `종료 코드 전달: ${h.command}`);
   }
-  assert.ok(!start[1].hooks[0].command.includes('$LASTEXITCODE'), '알림 훅은 프로그램의 종료 코드를 넘기지 않는다');
 
   // 플러그인 4종이 켜져 있고 document-skills 는 없다
   assert.deepEqual(Object.keys(settings.enabledPlugins).sort(), [
@@ -296,8 +281,8 @@ test('adapters: 빈 루트 -> 클로드 설정 5파일 + 코덱스 설정 2파�
   // 2026-09-19: 윈도 샌드박스는 관리자 설정 없이(unelevated) — "Couldn't set up your sandbox with Administrator permissions" 물음 예방
   assert.match(toml, /\[windows\]\nsandbox = "unelevated"/);
   // 2.0.49(2026-10-27): 코덱스 = 중계기 주소 직접 지정 + 웹소켓 끔(가로채기 길의 "Reconnecting 5/5" 와 0.163+ 실패 대체)
-  assert.match(top, /^model_provider = "iris"$/m);
-  assert.match(toml, /\[model_providers\.iris\]\nname = "OpenAI"\nbase_url = "http:\/\/127\.0\.0\.1:3456\/backend-api\/codex"\nwire_api = "responses"\nrequires_openai_auth = true\nsupports_websockets = false\n/);
+  assert.doesNotMatch(top, /^model_provider\s*=\s*"iris"/m);
+  assert.doesNotMatch(toml, /\[model_providers\.iris\]/);
   // 2026-09-19: 첫 실행 물음(폴더 신뢰) 선답 — v2 엔진이 빠뜨려 2.0.0~2.0.19 신규 설치에서 영어 물음이 떴다
   assert.match(toml, /\[projects\.'[^']+'\]\ntrust_level = "trusted"/);
   assert.equal(recorded.codex.firstRun.written, 'appended', 'config.toml 은 6단계가 먼저 만들었으니 신뢰 표는 덧붙는다');
@@ -379,14 +364,13 @@ test('adapters: 두 번 실행해도 변경 0', async () => {
   assert.equal(second.recorded.claude.mcp.length, 6);
 });
 
-test('adapters(2.0.49): 업데이트 = 옛 config.toml 에 provider iris 를 더하고, 사람이 고른 model_provider 는 그대로', async () => {
+test('공식 연결에서는 기본 제공자를 유지하고 사용자가 정한 값도 그대로 둔다', async () => {
   const old = makeCtx('provider-add');
   fs.mkdirSync(agentFile(old.root, 'codex'), { recursive: true });
   fs.writeFileSync(agentFile(old.root, 'codex', 'config.toml'), 'model = "gpt-6"\n\n[features]\nmulti_agent = true\n');
   await adapters.run(old);
   const t1 = fs.readFileSync(agentFile(old.root, 'codex', 'config.toml'), 'utf8');
-  assert.match(t1.slice(0, t1.search(/^\s*\[/m)), /^model_provider = "iris"$/m, '옛 설정(기본 provider)에도 더해진다');
-  assert.equal((t1.match(/\[model_providers\.iris\]/g) || []).length, 1);
+  assert.doesNotMatch(t1,/model_provider\s*=|\[model_providers\.iris\]/);
   await adapters.run(old);
   assert.equal(fs.readFileSync(agentFile(old.root, 'codex', 'config.toml'), 'utf8'), t1, '두 번째 실행은 그대로');
 
@@ -402,14 +386,15 @@ test('adapters(2.0.49): 업데이트 = 옛 config.toml 에 provider iris 를 더
 test('adapters(2.0.54): config.toml 을 바꾸면 바꾸기 전 사본 + 이력 한 줄(연결 이름 전후, 비밀값 없음), 안 바뀌면 이력도 없음', async () => {
   const ctx = makeCtx('cfg-history');
   fs.mkdirSync(agentFile(ctx.root, 'codex'), { recursive: true });
-  const before = 'model = "gpt-6"\n\n[features]\nmulti_agent = true\n';
+  const before = 'model = "gpt-6"\nmodel_provider = "iris"\n\n[model_providers.iris]\nname = "OpenAI"\nbase_url = "http://127.0.0.1:3456/backend-api/codex"\nwire_api = "responses"\nrequires_openai_auth = true\nsupports_websockets = false\n\n[features]\nmulti_agent = true\n';
   fs.writeFileSync(agentFile(ctx.root, 'codex', 'config.toml'), before);
   await adapters.run(ctx);
   const dir = adapters.configHistoryDir(ctx.root);
   const lines = fs.readFileSync(path.join(dir, 'history.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   assert.equal(lines.length, 1);
   assert.ok(lines[0].added.includes('model_provider'));
-  assert.deepEqual({ from: lines[0].connection.from, to: lines[0].connection.to }, { from: 'openai(코덱스 기본)', to: 'iris' });
+  assert.deepEqual({ from: lines[0].connection.from, to: lines[0].connection.to }, { from: 'iris', to:'openai' });
+  assert.doesNotMatch(fs.readFileSync(agentFile(ctx.root, 'codex', 'config.toml'), 'utf8'),/3456|model_provider\s*=\s*"iris"/);
   assert.equal(fs.readFileSync(path.join(ctx.root, lines[0].backup), 'utf8'), before, '사본 = 바꾸기 전 그대로');
   assert.ok(!/token|apiKey|sk-/i.test(JSON.stringify(lines[0])), '이력에 비밀값 없음');
   await adapters.run(ctx);
@@ -631,11 +616,9 @@ test('adapters(업데이트): 우리 훅의 경로는 고치고, 그 사람 사�
   assert.equal(after.hooks[0].shell, 'powershell', '옛 판 훅(shell 없음)도 파워셸로 갈아 끼운다(2.0.55)');
   assert.equal(s.hooks.PreToolUse.length, 2, '훅을 하나 더 만들지 않는다');
   // 그 사람이 신선도 훅을 자기 사본으로 돌려 두었으면 우리 신선도 훅을 옆에 끼워 넣지 않는다(그대로).
-  // 2.0.65 의 로그인 열쇠 알림은 그와 다른 훅이라 한 번 더해진다 — 그래서 2개다(그 사람 것 1 + 알림 1).
   assert.equal(s.hooks.SessionStart[0].hooks[0].command, '"C:\\mine\\python.exe" "C:\\mine\\check_fresh.py" --hook session');
   assert.equal(s.hooks.SessionStart.filter((e) => JSON.stringify(e).includes('check_fresh.py')).length, 1, '그 사람 훅 옆에 우리 신선도 훅을 끼워 넣지 않는다');
-  assert.equal(s.hooks.SessionStart.length, 2);
-  assert.ok(s.hooks.SessionStart[1].hooks[0].command.includes('status.mjs'));
+  assert.equal(s.hooks.SessionStart.length, 1);
 });
 
 // 재현 시험(영구): 2.0.54 이전 판으로 처음 설치한 PC 의 신선도 훅은 `"<파이썬 심>" "<설치 폴더>\_ontology\check_fresh.py" --hook session`
@@ -679,7 +662,7 @@ test('adapters(업데이트 · 2.0.65): 2.0.54 이전 판이 놓은 신선도 �
   assert.equal(fresh[0].hooks[0].timeout, 30);
   assert.equal(fresh[0].hooks[0].statusMessage, '온톨로지 신선도 점검');
   assert.deepEqual(s.hooks.SessionStart[0], mine, '그 사람 훅은 그대로(자리도)');
-  assert.equal(s.hooks.SessionStart.length, 3, '그 사람 것 1 + 신선도 1 + 로그인 열쇠 알림 1');
+  assert.equal(s.hooks.SessionStart.length, 2);
   // 나머지 셋은 지금까지처럼: 설치기 소유 폴더의 스크립트를 부르던 옛 꼴은 새 꼴로, 개수는 그대로.
   assert.equal(s.hooks.PreToolUse.length, 2);
   assert.equal(s.hooks.Stop.length, 1);
@@ -730,7 +713,7 @@ test('adapters(업데이트 · 2.0.65): 다른 폴더의 check_fresh.py 를 부�
   }
 });
 
-test('adapters(2.0.65): 옛 판 설정에 세 번 되풀이 적용해도 로그인 열쇠 알림 훅은 한 번만 — 그 사람 훅은 그대로', async () => {
+test('이전 계정 알림은 다시 만들지 않고 사용자가 넣은 알림을 유지한다', async () => {
   const ctx = makeCtx('auth-hook-repeat', { apps: { office: true, hancom: true } });
   const root = ctx.root;
   await adapters.run(ctx);
@@ -758,49 +741,34 @@ test('adapters(2.0.65): 옛 판 설정에 세 번 되풀이 적용해도 로그�
   const s = readJson(sPath);
   assert.deepEqual(s.hooks.SessionStart.slice(0, 2), mine, '그 사람 훅은 순서 · 명령 · 시간 제한까지 그대로');
   const auth = s.hooks.SessionStart.filter((e) => (e.hooks ?? []).some((h) => h.command.includes(path.join(root, '_agent', 'shared', 'tools', 'iris-auth', 'status.mjs'))));
-  assert.equal(auth.length, 1, '우리 알림 훅은 딱 하나');
-  assert.equal(s.hooks.SessionStart.length, 4, '그 사람 것 2 + 신선도 1 + 알림 1');
+  assert.equal(auth.length,0);
+  assert.equal(s.hooks.SessionStart.length,3);
   assert.equal(s.hooks.PreToolUse.length, 2);
   assert.equal(s.hooks.Stop.length, 1);
   assert.equal(fs.readFileSync(codexHooksPath, 'utf8'), codexBefore, '코덱스 훅 파일은 바뀌지 않는다');
 });
 
-test('adapters(2.0.65): 알림 훅은 명령 전체가 우리 꼴과 같을 때만 갈아 끼운다 — 거쳐 온 꼴은 지금 꼴로, 손댄 줄은 그대로(중복 없음)', async () => {
+test('설치기가 만들었던 알림만 제거한다. 사람이 고친 줄은 보존한다', async () => {
   const ctx = makeCtx('auth-hook-refresh', { apps: { office: true, hancom: true } });
   const root = ctx.root;
   await adapters.run(ctx);
   const sPath = agentFile(root, 'claude', 'settings.json');
   const node = path.join(root, '_agent', 'shared', 'tools', 'node', 'node.exe');
   const script = path.join(root, '_agent', 'shared', 'tools', 'iris-auth', 'status.mjs');
-  const wanted = { ...readJson(sPath).hooks.SessionStart.find((e) => JSON.stringify(e).includes('status.mjs')).hooks[0] };
-  assert.equal(wanted.timeout, 20);
+  const wanted={command:adapters.authNoticeHookCommand(node,script)};
   const setNotice = (patch) => {
-    const s = readJson(sPath);
-    Object.assign(s.hooks.SessionStart.find((e) => JSON.stringify(e).includes('status.mjs')).hooks[0], patch);
-    fs.writeFileSync(sPath, `${JSON.stringify(s, null, 2)}\n`);
+    const s=readJson(sPath);
+    s.hooks.SessionStart=s.hooks.SessionStart.filter(e=>!JSON.stringify(e).includes('status.mjs'));
+    s.hooks.SessionStart.push({matcher:'startup|resume|clear|compact',hooks:[{type:'command',...patch}]});
+    fs.writeFileSync(sPath, JSON.stringify(s,null,2)+'\n');
   };
-  const notices = () => readJson(sPath).hooks.SessionStart.filter((e) => JSON.stringify(e).includes('status.mjs'));
-
-  // ① 이 훅이 거쳐 온 꼴 셋(종료 코드를 넘기던 꼴 · 안쪽 제한이 없던 꼴 · 안쪽 6초에 시작 한도가 없던 꼴) → 지금 꼴 · 바깥 20초.
+  const notices = () => readJson(sPath).hooks.SessionStart.filter(e=>JSON.stringify(e).includes('status.mjs'));
   const older = adapters.historicalAuthNoticeCommands(node, script);
-  assert.equal(older.length, 3);
-  for (const command of older) {
-    setNotice({ command, timeout: 10 });
+  for(const command of [wanted.command,...older]){
+    setNotice({command,timeout:20});
     await adapters.run(ctx);
-    const now = notices();
-    assert.equal(now.length, 1, command.slice(0, 80));
-    assert.equal(now[0].hooks[0].command, wanted.command, command.slice(0, 80));
-    assert.equal(now[0].hooks[0].shell, 'powershell');
-    assert.equal(now[0].hooks[0].timeout, 20, '바깥 시간 제한도 새 값으로');
-    assert.ok(now[0].hooks[0].command.includes('$p.WaitForExit(5000)') && now[0].hooks[0].command.endsWith('} catch { }; exit 0'));
+    assert.deepEqual(notices(),[]);
   }
-  // 지금의 꼴 그대로면 다시 얹어도 변경 0(따옴표가 겹친 꼴에서도 우리 훅을 알아본다).
-  const settled = fs.readFileSync(sPath, 'utf8');
-  await adapters.run(ctx);
-  assert.equal(fs.readFileSync(sPath, 'utf8'), settled);
-
-  // ② 그 사람이 손댄 줄: 우리 스크립트를 부르지만 명령 전체가 우리 꼴이 아니다 → 한 글자도 바꾸지 않고, 우리 것을 하나 더 더하지도 않는다.
-  //    (명령에 설치기 소유 폴더가 들어 있다는 것만으로 갈아 끼우면 뒤에 붙인 명령이 지워진다.)
   for (const command of [
     `"${node}" "${script}" --hook`,
     `${wanted.command}; & "${node}" "D:\\mine\\after.js"`,

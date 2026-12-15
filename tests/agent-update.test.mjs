@@ -14,7 +14,6 @@ import {
 } from '../updater/agents.mjs';
 import { faceLauncherContent } from '../installer/lib/handoff.mjs';
 import { claudeForwarderText } from '../installer/lib/online.mjs';
-import { resolveClaudeExe } from '../installer/lib/login.mjs';
 
 const tmp = fs.mkdtempSync(path.join(process.env.IRIS_TEST_TMP || os.tmpdir(), 'agup-'));
 after(() => { fs.rmSync(tmp, { recursive: true, force: true }); });
@@ -94,7 +93,7 @@ test('전달자: 한 줄로 실행하고 바로 끝난다(쓰는 중 바뀌어�
   // 설치기 출처 1 도 같은 전달자를 쓴다(두 곳이 어긋나면 안 됨).
   assert.equal(claudeForwarderText('2.1.292'), t);
   const root = newRoot({ claude: '2.1.292' });
-  assert.equal(resolveClaudeExe(root), path.join(claudeDir(root), '2.1.292', 'claude.exe'));
+  assert.ok(fs.existsSync(path.join(claudeDir(root), '2.1.292', 'claude.exe')));
   assert.equal(codexForwarder('0.163.0'), '@echo off\r\n"%~dp0..\\codex-versions\\0.163.0\\codex.cmd" %*\r\n');
 });
 

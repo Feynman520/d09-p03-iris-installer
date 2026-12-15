@@ -1,12 +1,8 @@
 // 설치 폴더의 **우리 프로그램**이 아직 돌고 있는가 (2026-09-17 실제 사용자 실측, 2.0.4).
 //
-// 2.0.0 이 멈춘 PC 에 2.0.4 를 다시 깔자 부품 풀기가 `_agent\shared\tools\teamclaude-dash`
-// 를 `.prev` 로 옮기다 EBUSY 로 섰다 — 이전 설치가 띄운 한도 화면 서버(동봉 node)가 그
-// 폴더를 붙잡고 있었다. 「다시 시도」로는 풀리지 않는다(붙잡은 것이 그대로니까).
-//
 // 여기서 찾는 것은 오직 **실행 파일이나 명령줄이 `<root>\_agent\shared\tools\` 아래인
 // 프로세스**뿐이다 — 동봉 런타임으로 도는 것은 전부 이 설치기가 놓은 우리 프로그램이다
-// (IRIS 창·중계기·한도 화면·문서 MCP). 그 밖의 프로세스는 이름이 node.exe 여도 절대
+// (IRIS 창·문서 MCP). 그 밖의 프로세스는 이름이 node.exe 여도 절대
 // 건드리지 않는다(사용자의 다른 프로그램일 수 있다). 멈출 때도 이름이 아니라 **PID 하나씩**.
 // 설치기 자신(%LOCALAPPDATA% 의 node)은 그 폴더 밖이라 목록에 들지 않는다.
 import path from 'node:path';
@@ -51,7 +47,7 @@ export async function listHolders(root, { run = defaultRun, selfPid = process.pi
       pid: Number(p.ProcessId),
       name: String(p.Name ?? ''),
       exe: p.ExecutablePath ? String(p.ExecutablePath) : null,
-      // 사람이 "무엇인지" 알아보게 명령줄에서 우리 폴더 뒤의 꼬리만 남긴다(한도 화면·중계기·IRIS 창).
+      // 사람이 "무엇인지" 알아보게 명령줄에서 우리 폴더 뒤의 꼬리만 남긴다(IRIS 창).
       what: describe(p.CommandLine, prefix),
     }));
 }
@@ -82,15 +78,13 @@ export async function stopHolders(root, holders, { run = defaultRun, list = list
   return results;
 }
 
-/** 화면 한 줄용: `node.exe(PID 1234, teamclaude-dash\server.mjs)` */
+/** 화면 한 줄용: `node.exe(PID 1234, face\server.mjs)` */
 export function holdersText(holders) {
   return (holders ?? []).map((h) => `${h.name || h.app || '?'}(PID ${h.pid}${h.what ? `, ${h.what}` : (h.app && h.name ? `, ${h.app}` : '')})`).join(' · ');
 }
 
 // ---------------------------------------------------------------------------
 // "이 폴더의 파일을 누가 열어 놓았나" — 윈도 내장 Restart Manager 로 묻는다(lib/file-holders.ps1).
-// 2026-09-17 실제 사용자 실측: 재부팅 뒤에도 teamclaude-dash 가 EBUSY 였는데 Win32_Process 로는
-// 범인이 안 보였다(우리 프로그램이 아닌 것 — 탐색기·백신·동기화 도구 — 이 붙잡은 경우).
 // 우리 폴더 밖 프로그램은 **멈추지 않는다**: 이름·PID 를 문장에 넣어 사람이 닫게 한다.
 // ---------------------------------------------------------------------------
 const FILE_HOLDERS_PS1 = fileURLToPath(new URL('./file-holders.ps1', import.meta.url));

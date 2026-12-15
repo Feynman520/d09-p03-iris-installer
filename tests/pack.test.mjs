@@ -82,53 +82,6 @@ test('pack: zip exists at IRIS-Setup_v<version>_<date>.zip, .sha256 matches, lis
   assertCRLFOnly(path.join(extractDir, 'installer', 'IRIS-삭제.cmd'));
 });
 
-// Task 12: the installer verifies the relay by checking every file
-// patches/teamclaude/rules.json names, so that one file has to be inside the
-// zip. Fix round 1 finding 6: *only* that file -- patches/ also holds
-// teamclaude-manage.ps1, which already ships as the payload's `manage` part.
-test('pack: ships patches/teamclaude/rules.json into installer/, and nothing else from patches/', async () => {
-  const installerDir = path.join(tmp, 'fake-installer-patches');
-  fs.mkdirSync(installerDir, { recursive: true });
-  fs.writeFileSync(path.join(installerDir, 'IRIS-설치.cmd'), '@echo off\r\n');
-
-  const patchesSrc = path.join(tmp, 'fake-patches', 'teamclaude');
-  fs.mkdirSync(patchesSrc, { recursive: true });
-  const rulesFile = path.join(patchesSrc, 'rules.json');
-  fs.writeFileSync(rulesFile, JSON.stringify({ files: [{ path: 'src/index.js', replace: [] }] }), 'utf8');
-  fs.writeFileSync(path.join(patchesSrc, 'teamclaude-manage.ps1'), 'Write-Host manage\r\n', 'utf8');
-
-  const stageDir = path.join(tmp, 'stage-patches');
-  fs.mkdirSync(path.join(stageDir, 'payload'), { recursive: true });
-  fs.writeFileSync(path.join(stageDir, 'payload', 'manifest.json'), '{}');
-
-  const legacyLock = path.join(tmp, 'legacy-patch-lock.json');
-  fs.writeFileSync(legacyLock, JSON.stringify({package:{version:'0.0.2'},parts:{}}));
-  const { zipPath } = await pack({
-    stageDir, outDir: path.join(tmp, 'out-patches'), manifest: { package: { version: '0.0.2' } },
-    installerDir, patchRulesFile: rulesFile, lockFile:legacyLock,
-  });
-
-  const extractDir = path.join(tmp, 'extracted-patches');
-  await extractZip(zipPath, extractDir);
-  const packedRules = path.join(extractDir, 'installer', 'patches', 'teamclaude', 'rules.json');
-  assert.ok(fs.existsSync(packedRules), 'zip missing installer/patches/teamclaude/rules.json');
-  assert.deepEqual(JSON.parse(fs.readFileSync(packedRules, 'utf8')), JSON.parse(fs.readFileSync(rulesFile, 'utf8')));
-  assert.deepEqual(
-    fs.readdirSync(path.join(extractDir, 'installer', 'patches', 'teamclaude')),
-    ['rules.json'],
-    'the whole patches/ tree was copied instead of just rules.json',
-  );
-
-  // ...and packing without one still works (no patches dir at all).
-  const { zipPath: bare } = await pack({
-    stageDir, outDir: path.join(tmp, 'out-patches2'), manifest: { package: { version: '0.0.3' } },
-    installerDir, patchRulesFile: path.join(tmp, 'nope', 'rules.json'),
-  });
-  const bareDir = path.join(tmp, 'extracted-bare');
-  await extractZip(bare, bareDir);
-  assert.ok(!fs.existsSync(path.join(bareDir, 'installer', 'patches')));
-});
-
 test('pack: 수동 로그인 설치본은 옛 중계기 수정 규칙도 배포하지 않는다', async () => {
   const local = path.join(tmp, 'manual-connection');
   const stageDir = path.join(local,'stage');
@@ -528,20 +481,16 @@ test('gen-image: the shipped copy derives its paths from the environment and com
   assert.equal(/C:[\\/]+IRIS[\\/]/.test(helper), false, 'the shipped helper carries a rooted install path');
   assert.equal(/C:[\\/]+Users[\\/]/.test(helper), false, 'the shipped helper carries a user profile path');
   assert.match(helper, /def readiness\(/);
-  assert.match(helper, /STATUS_TIMEOUT = 5\b/, 'the documented time limit and the real one are the same number');
-  assert.ok(!/1초/.test(helper), 'the helper must not promise "1 second" while its limit is 5');
+  assert.match(helper,/timeout=25/);
 
   const text = fs.readFileSync(copyPath, 'utf8');
   // No rooted path literal anywhere: that is exactly what the sanitize rule
   // C:[\\/]+IRIS[\\/] looks for, and this copy exists to have none.
   assert.equal(/C:[\\/]+IRIS[\\/]/.test(text), false, 'the shipped copy still carries a rooted install path');
-  assert.match(text, /os\.environ\.get\("CLAUDE_CONFIG_DIR"\)/);
-  assert.match(text, /os\.environ\.get\("IRIS_ROOT"/);
-  assert.match(text, /os\.environ\.get\("CODEX_HOME"\)/);
-  // behaviour otherwise identical: the tool's own entry points are intact
-  assert.match(text, /def main\(/);
-  assert.match(text, /gpt-image/);
-
+  assert.match(text,/helper\.gate_root\(\)/);
+  assert.match(text,/def main\(/);
+  assert.doesNotMatch(text+helper,/127\.0\.0\.1:3456|api\.openai\.com|\.env["']/);
+  assert.match(text,/forced|rem IRIS Gate official/);
   let python = null;
   for (const [cmd, args] of [['python', ['-c', 'pass']], ['py', ['-3', '-c', 'pass']]]) {
     try { execFileSync(cmd, args, { stdio: 'ignore' }); python = [cmd, args.slice(0, -2)]; break; } catch { /* try next */ }

@@ -295,7 +295,7 @@ test('auto: 업데이트는 v2 세팅 엔진을 돌린다 — 실제 잠금표�
 
   const { url, close } = await startServer({
     // 2.0.21: 업데이트 경로의 중계기 재측정 이음새 — 실제 중계기에 닿지 않게
-    onlineRunner: { startRelay: async () => ({ ok: true, state: 'done', accounts: 1 }) },
+    onlineRunner: { verifyLogins: async () => ({ ok: true, state: 'done', accounts: 1 }) },
     relayRecheckFn: async () => ({ at: '2026-09-19T00:00:00.000Z', items: [] }),
     autoSelfStart: false, // 2.0.22: --auto self-start off so each test drives POST /api/auto itself
     holdersFn: { list: async () => [], stop: async () => ({ ok: true, stopped: [] }) }, // 2.0.26: no real process scan in tests
@@ -340,7 +340,7 @@ test('auto: 업데이트는 v2 세팅 엔진을 돌린다 — 실제 잠금표�
     assert.equal(ctx.offline, true);
     assert.equal(Object.keys(ctx.lock.parts).length, Object.keys(REAL_LOCK.parts).length);
     assert.deepEqual(ctx.lock.parts, REAL_LOCK.parts, '설치할 부품 이름과 버전, 지문이 전부 같아야 한다');
-    for (const part of ['python','node','codex','claude','face','iris-doctor','mcp-relay']) {
+    for (const part of ['python','node','codex','claude','face','mcp-relay']) {
       assert.ok(ctx.lock.parts[part], part + ' 필수 부품 누락');
     }
     assert.equal(ctx.lock.parts.python.version, REAL_LOCK.parts.python.version);
@@ -399,7 +399,7 @@ test('auto: 파이썬 판이 바뀐 꾸러미면 venv 도 되돌린 채로 엔�
 
   const { url, close } = await startServer({
     // 2.0.21: 업데이트 경로의 중계기 재측정 이음새 — 실제 중계기에 닿지 않게
-    onlineRunner: { startRelay: async () => ({ ok: true, state: 'done', accounts: 1 }) },
+    onlineRunner: { verifyLogins: async () => ({ ok: true, state: 'done', accounts: 1 }) },
     relayRecheckFn: async () => ({ at: '2026-09-19T00:00:00.000Z', items: [] }),
     autoSelfStart: false, // 2.0.22: --auto self-start off so each test drives POST /api/auto itself
     holdersFn: { list: async () => [], stop: async () => ({ ok: true, stopped: [] }) }, // 2.0.26: no real process scan in tests
@@ -442,7 +442,7 @@ for (const [label, present, fillOk] of [
     const fills = [];
     const { url, close } = await startServer({
       onlineRunner: {
-        startRelay: async () => ({ ok: true, state: 'done', accounts: 1 }),
+        verifyLogins: async () => ({ ok: true, state: 'done', accounts: 1 }),
         installClaude: async (args) => { fills.push(args.root); return fillOk ? { ok: true, source: 'claude.ai' } : { ok: false, message: 'blocked' }; },
       },
       relayRecheckFn: async () => ({ at: '2026-09-23T00:00:00.000Z', items: [] }),
@@ -499,7 +499,7 @@ test('auto: 업데이트가 설치기 사본을 새 판으로 바꿔 끼운다(I
   const store = receiptStore(priorReceipt());
   const engine = fakeSetupRunner();
   const { url, close } = await startServer({
-    onlineRunner: { startRelay: async () => ({ ok: true, state: 'done', accounts: 1 }) },
+    onlineRunner: { verifyLogins: async () => ({ ok: true, state: 'done', accounts: 1 }) },
     relayRecheckFn: async () => ({ at: '2026-09-29T00:00:00.000Z', items: [] }),
     claudePresentFn: () => true,
     autoSelfStart: false,
@@ -540,7 +540,7 @@ test('auto: 영수증 파일이 디스크에 없는 영혼이면 설치기 사�
   const store = receiptStore(priorReceipt());
   const calls = [];
   const { url, close } = await startServer({
-    onlineRunner: { startRelay: async () => ({ ok: true, state: 'done', accounts: 1 }) },
+    onlineRunner: { verifyLogins: async () => ({ ok: true, state: 'done', accounts: 1 }) },
     relayRecheckFn: async () => ({ at: '2026-09-29T00:00:00.000Z', items: [] }),
     claudePresentFn: () => true,
     copyInstallerFn: (ctx) => { calls.push(ctx.root); return { ok: true }; },
@@ -577,7 +577,7 @@ test('auto: requested on a PC with no receipt falls back to the ordinary wizard'
   const engine = fakeSetupRunner();
   const { url, close } = await startServer({
     // 2.0.21: 업데이트 경로의 중계기 재측정 이음새 — 실제 중계기에 닿지 않게
-    onlineRunner: { startRelay: async () => ({ ok: true, state: 'done', accounts: 1 }) },
+    onlineRunner: { verifyLogins: async () => ({ ok: true, state: 'done', accounts: 1 }) },
     relayRecheckFn: async () => ({ at: '2026-09-19T00:00:00.000Z', items: [] }),
     autoSelfStart: false, // 2.0.22: --auto self-start off so each test drives POST /api/auto itself
     holdersFn: { list: async () => [], stop: async () => ({ ok: true, stopped: [] }) }, // 2.0.26: no real process scan in tests
@@ -623,7 +623,7 @@ test('auto: without the flag nothing is automatic, even over an existing install
   const zipRoot = makeZipRoot('zip-auto-off');
   const { url, close } = await startServer({
     // 2.0.21: 업데이트 경로의 중계기 재측정 이음새 — 실제 중계기에 닿지 않게
-    onlineRunner: { startRelay: async () => ({ ok: true, state: 'done', accounts: 1 }) },
+    onlineRunner: { verifyLogins: async () => ({ ok: true, state: 'done', accounts: 1 }) },
     relayRecheckFn: async () => ({ at: '2026-09-19T00:00:00.000Z', items: [] }),
     autoSelfStart: false, // 2.0.22: --auto self-start off so each test drives POST /api/auto itself
     holdersFn: { list: async () => [], stop: async () => ({ ok: true, stopped: [] }) }, // 2.0.26: no real process scan in tests
@@ -650,7 +650,7 @@ test('auto: without the flag nothing is automatic, even over an existing install
   }
   // 같은 판이 이미 깔려 있으면 제안도 없고 /api/auto 는 거절한다.
   const same = await startServer({
-    onlineRunner: { startRelay: async () => ({ ok: true, state: 'done', accounts: 1 }) },
+    onlineRunner: { verifyLogins: async () => ({ ok: true, state: 'done', accounts: 1 }) },
     relayRecheckFn: async () => ({ at: '2026-09-19T00:00:00.000Z', items: [] }),
     autoSelfStart: false, // 2.0.22: --auto self-start off so each test drives POST /api/auto itself
     holdersFn: { list: async () => [], stop: async () => ({ ok: true, stopped: [] }) }, // 2.0.26: no real process scan in tests
@@ -686,7 +686,7 @@ test('auto: the soul to update comes from IRIS_INSTALLER_SOUL_NAME, not from a h
   try {
     server = await startServer({
     // 2.0.21: 업데이트 경로의 중계기 재측정 이음새 — 실제 중계기에 닿지 않게
-    onlineRunner: { startRelay: async () => ({ ok: true, state: 'done', accounts: 1 }) },
+    onlineRunner: { verifyLogins: async () => ({ ok: true, state: 'done', accounts: 1 }) },
     relayRecheckFn: async () => ({ at: '2026-09-19T00:00:00.000Z', items: [] }),
     autoSelfStart: false, // 2.0.22: --auto self-start off so each test drives POST /api/auto itself
     holdersFn: { list: async () => [], stop: async () => ({ ok: true, stopped: [] }) }, // 2.0.26: no real process scan in tests
@@ -747,7 +747,7 @@ test('auto: a previous update left step=done + autoResult -- the update still st
   const engine = fakeSetupRunner();
   const { url, close } = await startServer({
     // 2.0.21: 업데이트 경로의 중계기 재측정 이음새 — 실제 중계기에 닿지 않게
-    onlineRunner: { startRelay: async () => ({ ok: true, state: 'done', accounts: 1 }) },
+    onlineRunner: { verifyLogins: async () => ({ ok: true, state: 'done', accounts: 1 }) },
     relayRecheckFn: async () => ({ at: '2026-09-19T00:00:00.000Z', items: [] }),
     autoSelfStart: false, // 2.0.22: --auto self-start off so each test drives POST /api/auto itself
     holdersFn: { list: async () => [], stop: async () => ({ ok: true, stopped: [] }) }, // 2.0.26: no real process scan in tests
@@ -808,7 +808,7 @@ test('auto: a first install that failed long ago left installError -- the update
   const engine = fakeSetupRunner();
   const { url, close } = await startServer({
     // 2.0.21: 업데이트 경로의 중계기 재측정 이음새 — 실제 중계기에 닿지 않게
-    onlineRunner: { startRelay: async () => ({ ok: true, state: 'done', accounts: 1 }) },
+    onlineRunner: { verifyLogins: async () => ({ ok: true, state: 'done', accounts: 1 }) },
     relayRecheckFn: async () => ({ at: '2026-09-19T00:00:00.000Z', items: [] }),
     autoSelfStart: false, // 2.0.22: --auto self-start off so each test drives POST /api/auto itself
     holdersFn: { list: async () => [], stop: async () => ({ ok: true, stopped: [] }) }, // 2.0.26: no real process scan in tests
@@ -856,7 +856,7 @@ test('auto: without the flag a leftover step/installError is still restored (the
 
   const { url, close } = await startServer({
     // 2.0.21: 업데이트 경로의 중계기 재측정 이음새 — 실제 중계기에 닿지 않게
-    onlineRunner: { startRelay: async () => ({ ok: true, state: 'done', accounts: 1 }) },
+    onlineRunner: { verifyLogins: async () => ({ ok: true, state: 'done', accounts: 1 }) },
     relayRecheckFn: async () => ({ at: '2026-09-19T00:00:00.000Z', items: [] }),
     autoSelfStart: false, // 2.0.22: --auto self-start off so each test drives POST /api/auto itself
     holdersFn: { list: async () => [], stop: async () => ({ ok: true, stopped: [] }) }, // 2.0.26: no real process scan in tests
@@ -890,7 +890,7 @@ test('auto: 엔진이 멈추면 그 단계 이름으로 멈춤을 적고, 창은
   });
   const { url, close } = await startServer({
     // 2.0.21: 업데이트 경로의 중계기 재측정 이음새 — 실제 중계기에 닿지 않게
-    onlineRunner: { startRelay: async () => ({ ok: true, state: 'done', accounts: 1 }) },
+    onlineRunner: { verifyLogins: async () => ({ ok: true, state: 'done', accounts: 1 }) },
     relayRecheckFn: async () => ({ at: '2026-09-19T00:00:00.000Z', items: [] }),
     autoSelfStart: false, // 2.0.22: --auto self-start off so each test drives POST /api/auto itself
     holdersFn: { list: async () => [], stop: async () => ({ ok: true, stopped: [] }) }, // 2.0.26: no real process scan in tests
@@ -947,7 +947,7 @@ test('auto: 엔진이 멈추면 그 단계 이름으로 멈춤을 적고, 창은
   }
 });
 
-test('auto(2.0.21): 계정 연결이 끝난 PC 의 업데이트는 중계기를 띄우고 검사 12·13 을 다시 재어 영수증의 대기 항목을 갈아 끼운다', async () => {
+test('auto(2.0.21): 계정 연결이 끝난 PC 의 업데이트는 공식 로그인을 확인하고 검사 12·13 을 다시 재어 영수증의 대기 항목을 갈아 끼운다', async () => {
   const zipRoot = makeZipRoot('zip-auto-recheck');
   const prior = priorReceipt({ version: '2.0.19' });
   prior.setup.checks.recorded = { checks: { pass: 1, pending: 1, fail: 0 }, items: [
@@ -959,7 +959,7 @@ test('auto(2.0.21): 계정 연결이 끝난 PC 의 업데이트는 중계기를 
   const relayCalls = [];
   let recheckRoot = null;
   const { url, close } = await startServer({
-    onlineRunner: { startRelay: async (a) => { relayCalls.push(a); return { ok: true, state: 'done', accounts: 1 }; } },
+    onlineRunner: { verifyLogins: async (a) => { relayCalls.push(a); return { ok: true, state: 'done', accounts: 1 }; } },
     relayRecheckFn: async (root) => { recheckRoot = root; return { at: 't', items: [{ id: 'relayCodex', num: 13, label: '중계기 경유(코덱스)', status: 'pass', detail: 'CA 번들 갱신' }] }; },
     port: 0, precheckFn: async () => OK_PRECHECK, zipRoot, nodeDir: path.join(tmp, 'node'),
     stateFile: path.join(tmp, 'state-auto-recheck.json'), soulName: SOUL, soulRoot: SOUL_ROOT, auto: true,
@@ -988,7 +988,7 @@ test('auto(2.0.22): with --auto the server starts the update by itself -- no bro
   const engine = fakeSetupRunner();
   const relaunchCalls = [];
   const { url, close } = await startServer({
-    onlineRunner: { startRelay: async () => ({ ok: true, state: 'done', accounts: 1 }) },
+    onlineRunner: { verifyLogins: async () => ({ ok: true, state: 'done', accounts: 1 }) },
     relayRecheckFn: async () => ({ at: 't', items: [] }),
     autoSelfStart: true,
     port: 0, precheckFn: async () => OK_PRECHECK, zipRoot, nodeDir: path.join(tmp, 'node'),
@@ -1008,140 +1008,6 @@ test('auto(2.0.22): with --auto the server starts the update by itself -- no bro
 });
 
 // ---------------------------------------------------------------------------
-// 2.0.66 -- IRIS Doctor at the end of an update: hands-free account preparation (one `link auto`,
-// lib/doctor-prepare.mjs) and the "IRIS Doctor shortcut" hint on the last event. A fake stands in
-// for the preparer: no Doctor is run.
-// ---------------------------------------------------------------------------
-
-// words that only the preparation result has (the receipt legitimately names the part `iris-doctor`)
-const PREPARE_WORDS = /doctor.?prepare|"linked"|"prepared"|has-card|no-iris-key|timedOut/i;
-
-async function runUpdate(label, { engine = fakeSetupRunner(), doctorPrepareFn, receipt = priorReceipt({ version: '1.9.0' }) } = {}) {
-  const zipRoot = makeZipRoot(`zip-doctor-${label}`);
-  const store = receiptStore(receipt);
-  const order = [];
-  const { url, close } = await startServer({
-    onlineRunner: { startRelay: async () => ({ ok: true, state: 'done', accounts: 1 }) },
-    relayRecheckFn: async () => ({ at: 't', items: [] }),
-    autoSelfStart: false,
-    holdersFn: { list: async () => [], stop: async () => ({ ok: true, stopped: [] }) },
-    port: 0, precheckFn: async () => OK_PRECHECK, zipRoot, nodeDir: path.join(tmp, 'node'),
-    stateFile: path.join(tmp, `state-doctor-${label}.json`), soulName: SOUL, soulRoot: SOUL_ROOT, auto: true,
-    workDir: path.join(tmp, `logs-doctor-${label}`),
-    readReceiptFn: store.readReceiptFn, writeReceiptFn: store.writeReceiptFn, setupRunner: engine.runner,
-    relaunchFaceFn: () => { order.push('relaunch'); return { ok: true, how: 'wscript', pid: 9 }; },
-    finishFn: () => ({ ok: true }), onQuit: () => {},
-    ...(doctorPrepareFn ? { doctorPrepareFn: async (opts) => { order.push('doctor'); return doctorPrepareFn(opts, store); } } : {}),
-  });
-  try {
-    await fetch(`${url}/api/auto`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-    const want = engine.fails ? 'auto' : 'done';
-    const end = await waitForStep(url, want, 400);
-    const frames = await readBufferedEvents(url);
-    const log = fs.readFileSync(path.join(tmp, `logs-doctor-${label}`, 'server.log'), 'utf8');
-    return { end, frames, store, order, log };
-  } finally {
-    await close();
-  }
-}
-
-test('auto (2.0.66): the update asks Doctor for the hands-free preparation exactly once -- after the new version is recorded, before the window reopens; never when the update failed', async () => {
-  const calls = [];
-  const ok = await runUpdate('once', { doctorPrepareFn: async (opts, store) => { calls.push({ ...opts, versionThen: store.state.receipt.package.version }); return { called: true, ok: true, exit: 0, timedOut: false, ms: 3, claude: { linked: true, why: 'linked' }, codex: { prepared: false, why: 'ready' } }; } });
-  assert.equal(ok.end.autoResult.ok, true);
-  assert.equal(calls.length, 1, 'once per update');
-  assert.equal(calls[0].root, SOUL_ROOT);
-  assert.equal(calls[0].noUserEnv, false);
-  assert.equal(calls[0].versionThen, '2.0.0', 'the receipt already says the new version');
-  assert.deepEqual(ok.order, ['doctor', 'relaunch'], 'before the IRIS window is reopened');
-  assert.match(ok.log, /doctor prepare \(update\): ok claude=linked codex=ready \(3ms\)/);
-
-  // the engine stops -> the update failed -> Doctor is not asked
-  let asked = 0;
-  const failing = fakeSetupRunner({ ok: false, failed: { id: 'unpack', code: 'E-UNPACK', message: 'x' } });
-  failing.fails = true;
-  const bad = await runUpdate('failed', { engine: failing, doctorPrepareFn: async () => { asked += 1; return { called: false, why: 'no-doctor' }; } });
-  assert.equal(bad.end.autoResult.ok, false);
-  assert.equal(asked, 0);
-});
-
-test('auto (2.0.66): whatever the preparation answers -- or throws -- the update result, the receipt and the events are the same', async () => {
-  const outcomes = {
-    made: async () => ({ called: true, ok: true, exit: 0, timedOut: false, ms: 1, claude: { linked: true, why: 'linked' }, codex: { prepared: true, why: 'prepared' } }),
-    notCalled: async () => ({ called: false, why: 'rehearsal' }),
-    failed: async () => ({ called: true, ok: false, exit: 2, timedOut: false, ms: 1, claude: null, codex: null }),
-    timedOut: async () => ({ called: true, ok: false, exit: null, timedOut: true, alive: true, ms: 20000, claude: null, codex: null }),
-    thrown: async () => { throw new Error('boom'); },
-  };
-  // the receipt without its time stamps (when the update ran, when each stage was reset)
-  const strip = (r) => { const c = JSON.parse(JSON.stringify(r)); if (c.update) delete c.update.at; for (const s of Object.values(c.setup ?? {})) delete s.resetAt; return c; };
-  const seen = {};
-  for (const [i, [name, fn]] of Object.entries(outcomes).entries()) {
-    // the label goes into temp file names that the state echoes back, so it must not contain the words looked for below
-    const run = await runUpdate(`same-${i}`, { doctorPrepareFn: fn });
-    seen[name] = { result: run.end.autoResult, step: run.end.step, receipt: strip(run.store.state.receipt), frames: run.frames.map((f) => [f.part, f.status, f.done === true]) };
-    assert.ok(!PREPARE_WORDS.test(JSON.stringify(run.store.state.receipt)), `${name}: the receipt carries the preparation result`);
-    assert.ok(!PREPARE_WORDS.test(JSON.stringify(run.end)), `${name}: the state carries the preparation result`);
-    assert.equal((run.log.match(/doctor prepare \(update\)/g) ?? []).length, 1, `${name}: exactly one log line`);
-  }
-  assert.equal(seen.made.result.ok, true);
-  for (const name of Object.keys(outcomes)) assert.deepEqual(seen[name], seen.made, `${name} must end exactly like "made"`);
-});
-
-test('auto (2.0.66): the last event carries doctorShortcut only when the receipt says the desktop shortcut was made AND that file is there right now', async () => {
-  const lnk = path.join(tmp, 'doctor-lnk', 'IRIS Doctor.lnk'); // a stand-in file: the server only asks "is it there?"
-  fs.mkdirSync(path.dirname(lnk), { recursive: true });
-  fs.writeFileSync(lnk, 'lnk');
-  const withShortcut = priorReceipt({ version: '1.9.0' });
-  withShortcut.setup.relay.recorded = { doctorShortcut: { status: 'created', desktop: { ok: true, path: lnk }, startMenu: { ok: false, path: null, cause: 'x' } } };
-  const a = await runUpdate('hint-yes', { receipt: withShortcut, doctorPrepareFn: async () => ({ called: false, why: 'no-doctor' }) });
-  const lastA = a.frames.find((f) => f.done);
-  assert.equal(lastA.doctorShortcut, true);
-  // not made (a rehearsal, a failure, a foreign shortcut left alone, or an install from before 2.0.66 whose relay stage did not re-run),
-  // or made once but deleted since -- the record alone is not believed
-  const deleted = { doctorShortcut: { status: 'created', desktop: { ok: true, path: path.join(tmp, 'doctor-lnk', 'deleted', 'IRIS Doctor.lnk') }, startMenu: { ok: false, path: null, cause: 'x' } } };
-  for (const [label, recorded] of [['deleted-since', deleted], ['skipped', { doctorShortcut: { status: 'skipped', reason: 'x' } }], ['foreign', { doctorShortcut: { status: 'failed', desktop: { ok: false, path: null, foreign: true, cause: 'x' }, startMenu: { ok: false, path: null, cause: 'x' } } }], ['none', {}]]) {
-    const r = priorReceipt({ version: '1.9.0' });
-    r.setup.relay.recorded = recorded;
-    const b = await runUpdate(`hint-${label}`, { receipt: r, doctorPrepareFn: async () => ({ called: false, why: 'no-doctor' }) });
-    const last = b.frames.find((f) => f.done);
-    assert.equal('doctorShortcut' in last, false, `${label}: the key is absent, the event keeps its 2.0.65 shape`);
-  }
-});
-
-// 2.0.69 (2026-12-02 decision: the door to IRIS Doctor is the Start menu; no desktop shortcut for new installs, an existing one is left alone).
-// The update-done note picks its hint from these two keys, so each must say only what is true right now.
-test('auto (2.0.69): the last event carries doctorStartMenu when the Start menu shortcut is recorded AND there, and doctorShortcut only for a desktop one that is still there', async () => {
-  const dir = path.join(tmp, 'doctor-lnk-269');
-  const menu = path.join(dir, 'p', 'IRIS Doctor.lnk');
-  const desk = path.join(dir, 'd', 'IRIS Doctor.lnk');
-  for (const f of [menu, desk]) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, 'lnk'); }
-  const gone = path.join(dir, 'gone', 'IRIS Doctor.lnk');
-  const cases = [
-    // a new 2.0.69 install, then an update: Start menu only
-    ['new', { status: 'kept', desktop: { ok: false, path: null, absent: true }, startMenu: { ok: true, path: menu, kept: true } }, { doctorStartMenu: true }],
-    // installed by 2.0.66-2.0.68 and the person kept the desktop one: both keys
-    ['old-kept', { status: 'kept', desktop: { ok: true, path: desk, kept: true }, startMenu: { ok: true, path: menu, kept: true } }, { doctorStartMenu: true, doctorShortcut: true }],
-    // installed by 2.0.66-2.0.68 and the person deleted the desktop one: it is not claimed (and nothing recreates it)
-    ['old-deleted', { status: 'kept', desktop: { ok: false, path: null, absent: true }, startMenu: { ok: true, path: menu, kept: true } }, { doctorStartMenu: true }],
-    // the Start menu one was deleted since: not claimed either
-    ['menu-gone', { status: 'created', desktop: { ok: false, path: null, absent: true }, startMenu: { ok: true, path: gone } }, {}],
-    // the Start menu place failed on a PC that still has the old desktop one
-    ['desktop-only', { status: 'partial', desktop: { ok: true, path: desk, kept: true }, startMenu: { ok: false, path: null, cause: 'x' } }, { doctorShortcut: true }],
-  ];
-  for (const [label, doctorShortcut, want] of cases) {
-    const r = priorReceipt({ version: '1.9.0' });
-    r.setup.relay.recorded = { doctorShortcut };
-    const run = await runUpdate(`menu-${label}`, { receipt: r, doctorPrepareFn: async () => ({ called: false, why: 'no-doctor' }) });
-    const last = run.frames.find((f) => f.done);
-    const got = {};
-    for (const k of ['doctorStartMenu', 'doctorShortcut']) if (k in last) got[k] = last[k];
-    assert.deepEqual(got, want, label);
-  }
-  assert.ok(fs.existsSync(desk) && fs.existsSync(menu), 'the update neither deletes nor moves the stand-in shortcuts');
-  assert.ok(!fs.existsSync(gone), 'and does not create one at a recorded place that is empty');
-});
-
 // ---------------------------------------------------------------------------
 // 2.0.66 — the update must start exactly once.
 //
@@ -1178,14 +1044,13 @@ async function startRaceServer(label, { selfStart, list, stop }) {
   const stateFile = path.join(tmp, `state-race-${label}.json`);
   const logDir = path.join(tmp, `logs-race-${label}`);
   const srv = await startServer({
-    onlineRunner: { startRelay: async () => { counts.relay += 1; return { ok: true, state: 'done', accounts: 1 }; } },
+    onlineRunner: { verifyLogins: async () => { counts.relay += 1; return { ok: true, state: 'done', accounts: 1 }; } },
     relayRecheckFn: async () => ({ at: 't', items: [] }),
     autoSelfStart: selfStart,
     holdersFn: {
       list: async (root) => { counts.list += 1; return list(root, counts); },
       stop: async (root, hs) => { counts.stop += 1; return stop ? stop(root, hs) : { ok: true, stopped: hs.map((h) => h.pid) }; },
     },
-    doctorPrepareFn: async () => ({ called: false, why: 'no-doctor' }),
     port: 0, precheckFn: async () => OK_PRECHECK, zipRoot, nodeDir: path.join(tmp, 'node'),
     stateFile, soulName: SOUL, soulRoot: SOUL_ROOT, auto: true, workDir: logDir,
     readReceiptFn: store.readReceiptFn, writeReceiptFn: store.writeReceiptFn, setupRunner: engine.runner,
@@ -1211,7 +1076,7 @@ async function startRaceServer(label, { selfStart, list, stop }) {
 // a made-up program entry: the stop function is a fake too, nothing on this PC is looked up or closed
 const FAKE_HOLDER = [{ name: 'iris-made-up', pid: 1 }];
 
-test('auto (2.0.66, entry race): two requests while the process listing is still pending -> listing, closing, the run and the relay start happen exactly once; the second request is told "already running"', async () => {
+test('auto (2.0.66, entry race): two requests while the process listing is still pending -> listing, closing, the run and the login check happen exactly once; the second request is told "already running"', async () => {
   const hold = heldGate();
   const s = await startRaceServer('two-posts', { selfStart: false, list: async () => { await hold.promise; return FAKE_HOLDER; } });
   try {

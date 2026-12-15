@@ -8,13 +8,7 @@ import { run as defaultRun } from '../lib/run.mjs';
 import { extractZip, extractMembers, listArchive, zipDir } from '../lib/zip.mjs';
 import { sha256File } from '../lib/manifest.mjs';
 import { assertOnline, isOffline } from '../lib/net.mjs';
-import { applyPatches } from './patch-teamclaude.mjs';
-
-// Project root (one level up from this file, build/), independent of the
-// caller's process.cwd() -- lock.json's `patches` paths (e.g.
-// 'patches/teamclaude/rules.json') are always relative to here, not to
-// wherever `node build/collect.mjs` (or a test importing collect()) happens
-// to be run from.
+// Resolve project paths against the source tree.
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 // Long-running child processes: a cold `git clone` of a plugin monorepo or a
@@ -559,8 +553,8 @@ async function ensureElectronBinary({ work, name, run, nodeExe, cacheDir, npmEnv
 }
 
 async function collectNpmPrefix({ name, p, cacheDir, log, noCache, skipDownload, run, nodeExe, npmCli, npmEnv, licensesDir }) {
-  const patchesFile = p.patches ? path.resolve(ROOT_DIR, p.patches) : null;
-  const patchesSha = patchesFile && fs.existsSync(patchesFile) ? await sha256File(patchesFile) : null;
+  if (p.patches) throw new Error('추가 패치를 사용하는 부품은 지원하지 않습니다.');
+  const patchesSha = null;
   const paths = slotPaths(cacheDir, 'npm', name);
   const want = { npm: p.npm, version: p.version, integrity: p.integrity ?? null, patchesSha };
 
@@ -588,7 +582,6 @@ async function collectNpmPrefix({ name, p, cacheDir, log, noCache, skipDownload,
       { env, timeoutMs: LONG_TIMEOUT_MS },
     );
     if (r.code !== 0) throw new Error(`npm install ${name}: ${r.err || r.out}`);
-    if (patchesFile) await applyPatches(paths.content, JSON.parse(fs.readFileSync(patchesFile, 'utf8')), log);
 
     const pkgRoot = path.join(paths.content, 'node_modules', ...String(p.npm).split('/'));
     harvestLicensesFrom(pkgRoot, paths.licenses, name);

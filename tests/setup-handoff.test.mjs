@@ -54,7 +54,7 @@ function doneReceipt({ logins = {}, relay = null, structure = null } = {}) {
   };
   return {
     schema: 2,
-    package: { name: 'IRIS', version: '2.0.0' },
+    package: { name: 'IRIS', version: '2.0.0' }, env:{gateMode:'official'},
     setup,
     login: logins,
     online: relay ? { relay } : {},
@@ -81,7 +81,7 @@ function ctxFor(root, extra = {}) {
 
 const REQUIRED_KEYS = [
   'schema', 'packageVersion', 'writtenAt', 'state', 'subscriptions', 'leadAgent',
-  'login', 'relay', 'setup', 'folders', 'nameEnMissing', 'deferred',
+  'login', 'gateMode', 'setup', 'folders', 'nameEnMissing', 'deferred',
   'pendingCapabilities', 'checks', 'reportPath', 'diagnosticsPath',
   'firstMessage', 'cowork', 'resume', 'setupCompletedAt',
 ];
@@ -201,7 +201,7 @@ test('refreshHandoffAfterOnline: 로그인·중계기를 반영해 ready 로 바
   assert.equal(after2.written, true);
   assert.equal(after2.handoff.state, 'ready');
   assert.deepEqual(after2.handoff.login, { claude: 'done', chatgpt: 'not-needed' });
-  assert.deepEqual(after2.handoff.relay, { state: 'done', accounts: 1 });
+  assert.equal(after2.handoff.relay,undefined);
   assert.equal(after2.handoff.cowork.prompted, true, 'Face 가 고친 칸은 그대로');
   assert.ok(after2.handoff.setupCompletedAt);
 });

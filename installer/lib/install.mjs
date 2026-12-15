@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import { run } from '../../lib/run.mjs';
 import { extractZip } from '../../lib/zip.mjs';
 import { assertOnline } from '../../lib/net.mjs';
@@ -11,10 +11,8 @@ import {
 import { writeShims, shimsDir } from './shims.mjs';
 import { writeMinimalSoulState } from './soulstate.mjs';
 import { seedFirstRun, seedPermissions } from './firstrun.mjs';
-import { portableTeamclaudeConfigDir, portableTeamclaudeConfigPath } from './login.mjs';
 import * as userpathDefault from './userpath.mjs';
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 // ---------------------------------------------------------------------------
 // layout
@@ -25,8 +23,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 // agents, then the relay and the two apps, then the plain files.
 export const PART_ORDER = [
   'node', 'python', 'pyyaml', 'git',
-  'claude', 'codex', 'teamclaude', 'dash', 'face', 'messenger', 'updater',
-  'guides', 'manage',
+  'claude', 'codex', 'face', 'messenger', 'updater', 'guides',
 ];
 
 export function toolsDir(root) {
@@ -54,11 +51,6 @@ const LAYOUT = {
   git: { kind: 'archive', strip: 0, dest: (t) => path.join(t, 'git') },
   claude: { kind: 'npm-download', dest: (t) => path.join(t, 'claude') },
   codex: { kind: 'archive', strip: 0, dest: (t) => path.join(t, 'codex') },
-  teamclaude: { kind: 'archive', strip: 0, dest: (t) => path.join(t, 'teamclaude') },
-  // `teamclaude-dash`, not `dash`: Face's daemon/paths.mjs dashDir() looks for
-  // <tools>\teamclaude-dash (docs/설계.md 2-2 layout) and hides the limits
-  // drawer / skips the proxy start when it is not there.
-  dash: { kind: 'archive', strip: 0, dest: (t) => path.join(t, 'teamclaude-dash') },
   // `carryOver` = folders inside the slot that belong to the user, not to the
   // package, and that must travel from <slot>.prev into the new copy when the
   // part is replaced. Face's `state` holds the session cards, the settings and
@@ -87,7 +79,6 @@ const LAYOUT = {
   // docs/설계.md 2-2 + 4-1 ③: both guide editions live at <root>\_setup-guides,
   // not under _agent -- the agent is told to read them from there.
   guides: { kind: 'files', dest: (t, root) => path.join(root, '_setup-guides') },
-  manage: { kind: 'file', dest: (t) => path.join(t, 'teamclaude', 'teamclaude-manage.ps1') },
 };
 
 function relToRoot(root, abs) {
@@ -378,78 +369,14 @@ function runWrapper(cmdPath, args, { extraPath, extraEnv, timeoutMs = 120000 } =
   });
 }
 
-function resolvePatchRules(zipRoot, explicit) {
-  const candidates = [
-    explicit,
-    zipRoot ? path.join(zipRoot, 'installer', 'patches', 'teamclaude', 'rules.json') : null,
-    path.resolve(HERE, '..', '..', 'patches', 'teamclaude', 'rules.json'),
-  ].filter(Boolean);
-  return candidates.find((p) => fs.existsSync(p)) ?? null;
-}
-
-// The marker the build's patcher leaves behind. Every IRIS-authored
-// replacement carries it in a comment ("local patch ... IRIS" / "(... IRIS)");
-// a few rules only change upstream signatures and carry no marker, and for
-// those the first replacement's own text is the evidence instead.
-const PATCH_MARKER = 'IRIS';
-
-function verifyTeamclaudePatches(tcDir, rulesFile) {
-  if (!fs.existsSync(path.join(tcDir, 'node_modules', '@karpeleslab', 'teamclaude', 'src', 'index.js'))) {
-    return { ok: false, detail: 'teamclaude src/index.js missing' };
-  }
-  if (!rulesFile) return { ok: false, detail: 'patch rules.json not found next to the installer' };
-  let rules;
-  try { rules = JSON.parse(fs.readFileSync(rulesFile, 'utf8')); } catch (e) {
-    return { ok: false, detail: `patch rules.json unreadable: ${e.message}` };
-  }
-  const missing = [];
-  const unpatched = [];
-  const bySnippet = [];
-  for (const entry of rules.files ?? []) {
-    const abs = path.join(tcDir, entry.path.split('/').join(path.sep));
-    if (!fs.existsSync(abs)) { missing.push(entry.path); continue; }
-    const text = fs.readFileSync(abs, 'utf8');
-
-    // Two rule shapes (build/patch-teamclaude.mjs): `create` writes a whole
-    // new file verbatim -- so byte equality is both available and the
-    // strongest possible check -- while `replace` splices snippets into an
-    // upstream file.
-    if (entry.create !== undefined) {
-      if (text !== entry.create) unpatched.push(entry.path);
-      else bySnippet.push(entry.path);
-      continue;
-    }
-
-    const replacements = entry.replace ?? [];
-    const marked = replacements.some((r) => (r.with ?? '').includes(PATCH_MARKER));
-    if (marked) {
-      if (!text.includes(PATCH_MARKER)) unpatched.push(entry.path);
-    } else {
-      // No IRIS marker in this file's replacements -- check that the first
-      // replacement's produced text is actually present instead.
-      const first = replacements[0]?.with;
-      if (!first || !text.includes(first)) unpatched.push(entry.path);
-      else bySnippet.push(entry.path);
-    }
-  }
-  if (missing.length || unpatched.length) {
-    return { ok: false, detail: `missing=${missing.join(',') || '-'} unpatched=${unpatched.join(',') || '-'}` };
-  }
-  return {
-    ok: true,
-    detail: `${(rules.files ?? []).length} patched files verified (${bySnippet.length} by snippet)`,
-    files: (rules.files ?? []).map((f) => path.basename(f.path)),
-  };
-}
-
 function exists(...p) { return fs.existsSync(path.join(...p)); }
 
-// defaultVerifiers({root, manifest, lock, zipRoot, patchRulesFile})
+// defaultVerifiers({root, manifest, lock, zipRoot})
 //   -> { [part]: async () => {ok, detail} }
 // Each verifier proves the part actually *works* (or, where running it is
 // unsafe/pointless during an install, that the files that matter are there
 // and carry the right version).
-export function defaultVerifiers({ root, manifest, lock, zipRoot, patchRulesFile } = {}) {
+export function defaultVerifiers({ root, manifest, lock, zipRoot } = {}) {
   const t = toolsDir(root);
   const nodeDir = path.join(t, 'node');
   const want = (name) => expectedIdentity(name, manifest, lock).version;
@@ -501,16 +428,6 @@ export function defaultVerifiers({ root, manifest, lock, zipRoot, patchRulesFile
         if (attempt === 1) await new Promise((res) => setTimeout(res, 20000));
       }
       return { ok: r.code === 0 && contains(r, want('codex')), detail: r.out || r.err };
-    },
-    // File-based on purpose: starting the relay here would bind port 3456 on
-    // a machine that may already have one running, and it has nothing to
-    // route until the login step anyway.
-    teamclaude: async () => verifyTeamclaudePatches(path.join(t, 'teamclaude'), resolvePatchRules(zipRoot, patchRulesFile)),
-    dash: async () => {
-      const d = path.join(t, 'teamclaude-dash');
-      const need = ['dashboard.html', 'launch.mjs', 'server.mjs', 'ensure-proxy.mjs', 'ensure-dash.mjs'];
-      const gone = need.filter((f) => !exists(d, f));
-      return { ok: gone.length === 0, detail: gone.length ? `missing ${gone.join(',')}` : need.join(',') };
     },
     face: async () => {
       const pkg = path.join(t, 'face', 'package.json');
@@ -575,10 +492,6 @@ export function defaultVerifiers({ root, manifest, lock, zipRoot, patchRulesFile
       const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.md')) : [];
       const min = lock?.parts?.guides?.minCount ?? 2;
       return { ok: files.length >= min, detail: `${files.length} guide file(s)` };
-    },
-    manage: async () => {
-      const f = path.join(t, 'teamclaude', 'teamclaude-manage.ps1');
-      return { ok: fs.existsSync(f), detail: f };
     },
   };
 }
@@ -684,7 +597,6 @@ export async function install({
   userpath = userpathDefault,
   fsutil = defaultFsutil,
   npmInstall = defaultNpmInstall,
-  patchRulesFile,
 } = {}) {
   // `log` only exists once the root is known to be safe to write to; until
   // then it is a no-op, so the path-safety refusal below writes nothing under
@@ -719,13 +631,6 @@ export async function install({
   const codexHome = path.join(root, '_agent', 'codex');
   fs.mkdirSync(claudeCfg, { recursive: true });
   fs.mkdirSync(codexHome, { recursive: true });
-  // docs/설계.md 2-2 + 10 #4 (2026-09-12 final review I2): the soul's own
-  // TeamClaude config lives here, so the relay's account list travels with
-  // the soul folder. Created up front (next to the two config homes) because
-  // the login step's very first spawn already points TEAMCLAUDE_CONFIG at it.
-  const teamclaudeStateDir = portableTeamclaudeConfigDir(root);
-  const teamclaudeConfig = portableTeamclaudeConfigPath(root);
-  fs.mkdirSync(teamclaudeStateDir, { recursive: true });
 
   // --- 1. receipt ---------------------------------------------------------
   log = makeLogger(root);
@@ -752,7 +657,7 @@ export async function install({
   markStep(receipt, 'copy', 'running');
   writeReceipt(root, receipt);
 
-  const verify = verifiers ?? defaultVerifiers({ root, manifest, lock, zipRoot, patchRulesFile });
+  const verify = verifiers ?? defaultVerifiers({ root, manifest, lock, zipRoot });
   const activeAgents = [];
   if (choice.subscriptions?.includes('claude')) activeAgents.push('claude');
   if (choice.subscriptions?.includes('chatgpt')) activeAgents.push('codex');
@@ -869,7 +774,6 @@ export async function install({
         info.active = activeAgents.includes(part);
         info.source = part === 'claude' ? 'npm-registry' : 'bundled';
       }
-      if (part === 'teamclaude' && result.files) info.patches = result.files;
       if (moved) info.previous = relToRoot(root, moved);
       setInstalled(receipt, part, info);
       writeReceipt(root, receipt);
@@ -976,13 +880,8 @@ export async function install({
   const env = {
     CLAUDE_CONFIG_DIR: claudeCfg,
     CODEX_HOME: codexHome,
-    ANTHROPIC_BASE_URL: 'http://127.0.0.1:3456',
-    TEAMCLAUDE_CONFIG: teamclaudeConfig,
+    gateMode: 'official',
     pathShim: shims.dir,
-    // Same value under the name the rest of the installer reads it by
-    // (server.mjs's login route, login.mjs's resolveTeamclaudeConfigPath):
-    // the receipt is the authority for which config file this soul uses.
-    teamclaudeConfig,
     previous: {},
     // `applied` says whether these values were actually written to
     // HKCU\Environment or only recorded here (fix round 1 finding 3). The
@@ -1004,8 +903,6 @@ export async function install({
   for (const [key, value] of [
     ['CLAUDE_CONFIG_DIR', claudeCfg],
     ['CODEX_HOME', codexHome],
-    ['ANTHROPIC_BASE_URL', 'http://127.0.0.1:3456'],
-    ['TEAMCLAUDE_CONFIG', teamclaudeConfig],
   ]) {
     const r = await userpath.setUserEnv(key, value);
     if (r.previous != null) env.previous[key] = r.previous;

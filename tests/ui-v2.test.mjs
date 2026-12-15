@@ -57,7 +57,7 @@ test('ui/index.html: 계약(API v2)의 길만 부른다', () => {
     '/api/state', '/api/precheck', '/api/locate', '/api/choice', '/api/structure', '/api/presets',
     '/api/summary/confirm', '/api/setup/start', '/api/setup/progress', '/api/setup/retry', '/api/setup/fresh', '/api/setup/close-holders',
     '/api/online/start', '/api/online/status', '/api/online/login', '/api/online/login/retry',
-    '/api/online/relay', '/api/report', '/api/report/send', '/api/open-face', '/api/log/path',
+    '/api/online/verify', '/api/report', '/api/report/send', '/api/open-face', '/api/log/path',
   ];
   for (const p of must) assert.ok(src.includes(p), `계약의 길 ${p} 를 부르지 않는다`);
   // v1에만 있던 길은 업데이트 카드(/api/auto·SSE) 말고는 남아 있지 않아야 한다.
@@ -70,7 +70,7 @@ test('ui/index.html: 설치 9단계와 오류 코드가 한국어 설명과 함�
   const src = html();
   for (const [id, label] of [
     ['unpack', '풀기'], ['env', '환경변수'], ['skeleton', '영혼 뼈대'], ['structure', '작업 폴더'],
-    ['venv', '파이썬 환경'], ['adapters', '에이전트 연결'], ['relay', '계정 연결 준비'],
+    ['venv', '파이썬 환경'], ['adapters', '에이전트 연결'], ['relay', '실행 준비'],
     ['ontology', '목록 카드'], ['checks', '검사'],
   ]) {
     assert.ok(src.includes("['" + id + "', '" + label + "']"), `단계 ${id}(${label}) 없음`);
@@ -87,24 +87,20 @@ test('ui/index.html: 설치 9단계와 오류 코드가 한국어 설명과 함�
   assert.ok(src.includes('IRIS 프로그램 닫고 다시 시도') && /st\.error\.holders/.test(src), '붙잡은 IRIS 프로그램 목록과 「닫고 다시 시도」가 있다');
   // 2026-09-17 사용자 요청: 긴 단계에서 멈춤/진행이 보여야 한다 — 경과 시간·마지막 기록·회전 표시.
   assert.ok(/function fmtElapsed/.test(src) && /st\.live/.test(src) && /x\.startedAt/.test(src), '진행 중인 단계에 경과 시간과 마지막 기록을 붙인다');
-  // 2026-09-17 실제 사용자 실측: 로그인은 끝났는데 계정 연결(중계기)이 실패하면 누를 단추가 없었다.
-  assert.ok(src.includes('계정 연결 다시 시도') && /relay\.message/.test(src), '중계기 실패에 원인 문장과 「계정 연결 다시 시도」가 있다');
+  assert.ok(src.includes('로그인 다시 확인') && /verification\.message/.test(src));
   assert.ok(/x\.sub && x\.sub\.total/.test(src), '풀기 단계에는 부품별 하위 막대가 있다');
 });
 
 test('ui/index.html: 로그인 실패 4종·기다림 없는 다시 로그인·구독 다시 고르기·완료 보고 5순서', () => {
   const src = html();
-  for (const reason of ['window-closed', 'login-exited', 'page-blocked', 'import-failed']) {
+  for (const reason of ['window-closed', 'login-exited', 'page-blocked', 'login-required']) {
     assert.ok(src.includes("'" + reason + "'"), `로그인 실패 까닭 ${reason} 안내가 없다`);
   }
   assert.ok(src.includes('다른 망'), '차단된 망일 때의 안내');
   // 2.0.33(2026-09-21 사용자 결정 "로그인은 무조건 자동"): 검은 창·코드 붙여넣기·2분 대기 없음.
   assert.ok(!/120000/.test(src) && !/retryAt/.test(src), '「다시 로그인」은 기다림 없이 바로 눌린다');
   assert.ok(src.includes('다시 로그인') && !src.includes('다시 열기'), '실패 뒤 단추는 「다시 로그인」');
-  assert.ok(src.includes('검은 창은 열리지 않습니다') && !src.includes('검은 창이 잠깐 열리고'), '로그인 상자 문구에 검은 창이 없다');
-  assert.ok(src.includes('코드를 복사해 붙여넣는 일은 없습니다'), '수동 코드 붙여넣기가 없음을 밝힌다');
-  // 2.0.36: 망 점검의 "막힌 곳" 이름표에는 platform.claude.com 이라는 호스트 이름이 들어간다 — 금지 대상은 그 주소로 가는 링크다.
-  assert.ok(/llink-/.test(src) && /s\.url/.test(src) && !/https?:\/\/platform\.claude\.com/.test(src) && !/oauth\/code/.test(src), '자동 복귀 주소 링크만 그린다');
+  assert.ok(src.includes('공식 프로그램') && !/https?:\/\/platform\.claude\.com|llink-|s\.url/.test(src));
   assert.ok(src.includes('id="login-choice"') && src.includes('/api/online/choice') && src.includes('chk-claude') && src.includes('chk-chatgpt'), '로그인 단계에서 구독을 다시 고르는 상자가 있다');
   for (const head of ['1. 하려던 일', '2. 기존 자료의 안전', '3. 결과', '4. 남은 일의 뜻', '5. 이제 하실 일']) {
     assert.ok(src.includes(head), `완료 보고 순서 「${head}」 없음`);
@@ -112,30 +108,12 @@ test('ui/index.html: 로그인 실패 4종·기다림 없는 다시 로그인·�
   assert.ok(src.includes('별밭 아이콘'), '요약에 아이콘 한 줄이 있다');
 });
 
-// 2026-12-03 컴퓨터실 점검(사용자 신고): 「로그인」을 누른 뒤의 "브라우저가 안 열리면" 링크가 어두운 바탕에 브라우저 기본 파란
-// 글씨 한 줄이라 보이지 않았다(링크 색 규칙이 없었다). 사용자가 고른 모양 = 단추 줄 아래의 안내 상자 + 단추 모양 링크,
-// 로그인 상자의 설명 세 문장은 번호 걸음. 낱말은 그대로다.
-test('ui/index.html: 로그인 상자 — 「브라우저 열기」는 상자 + 단추 모양 링크, 설명은 번호 걸음(낱말 그대로)', () => {
-  const src = html();
-  // ① 링크의 색과 모양은 화면이 정한다 — 브라우저 기본 색에 맡기지 않는다.
-  const rule = /\na\.open-link \{([^}]*)\}/.exec(src)?.[1] ?? '';
-  assert.match(rule, /color: var\(--iris\)/, '링크 글자 색');
-  assert.match(rule, /border: 1px solid/, '단추처럼 테두리');
-  assert.match(rule, /text-decoration: none/);
-  assert.match(src, /\n\.open-box \{[^}]*background: var\(--raised\)/, '안내 상자');
-  // ② 상자는 단추 줄(.acts) 뒤에 있고, 처음에는 숨어 있으며, 주소는 서버가 준 것만 건다.
-  const box = /'<div class="open-box" id="lopen-' \+ esc\(p\) \+ '" hidden><span class="q">' \+ esc\(OPEN_BOX_ASK\) \+ '<\/span>' \+\s*'<a class="open-link" id="llink-' \+ esc\(p\) \+ '" target="_blank" rel="noopener">' \+ esc\(OPEN_BOX_BUTTON\) \+ '<\/a><\/div>'/.exec(src);
-  assert.ok(box, '상자의 꼴');
-  assert.ok(src.indexOf("'<button class=\"go\" id=\"btn-login-'") < box.index, '「로그인」 단추 아래');
-  assert.ok(src.includes("const OPEN_BOX_ASK = '브라우저가 열리지 않았나요?';") && src.includes("const OPEN_BOX_BUTTON = '브라우저 열기 ↗';"));
-  assert.ok(src.includes("      if (openBox) openBox.hidden = !show;"), '보이는 조건은 그대로(진행 중 + 주소 + 창 없는 로그인)');
-  assert.ok(src.includes("      const show = !!s.url && (s.state === 'waiting' || s.state === 'cli-done') && s.mode === 'piped';"));
-  assert.ok(!src.includes('여기를 누르세요'), '옛 글씨 링크는 남지 않는다');
-  assert.ok(!/<a [^>]*href="' \+ esc\((?!lk\.url)/.test(src.slice(box.index, box.index + box[0].length)), '상자 안에 고정 주소가 없다');
-  // ③ 설명 세 문장 = 번호 걸음. 이어 붙이면 2.0.33 부터의 글 그대로다.
+test('로그인 방법은 세 문장으로 안내하고 주소를 따로 보관하지 않는다',()=>{
+  const src=html();
+  assert.doesNotMatch(src,/id="lopen-|OPEN_BOX_ASK/);
   const steps = /const LOGIN_BOX_STEPS = \[\n((?:  '[^'\n]*',\n){3})\];/.exec(src)?.[1] ?? '';
   const list = [...steps.matchAll(/  '([^'\n]*)',\n/g)].map((m) => m[1]);
-  assert.equal(list.join(' '), '「로그인」을 누르면 브라우저에 로그인 화면이 뜹니다(검은 창은 열리지 않습니다). 평소 쓰는 계정으로 로그인하고 「허용(Authorize)」을 누르면 브라우저가 저절로 돌아오고 이 화면이 다음으로 넘어갑니다. 코드를 복사해 붙여넣는 일은 없습니다.');
+  assert.equal(list.length,3);assert.match(list.join(' '),/공식 프로그램/);
   assert.ok(src.includes("function loginBoxHtml() { return '<ol class=\"steps\">' + LOGIN_BOX_STEPS.map((t) => '<li>' + esc(t) + '</li>').join('') + '</ol>'; }"));
   assert.ok(src.includes("'<div class=\"sub ltext\" id=\"ltext-' + esc(p) + '\">' + loginBoxHtml() + '</div>'"), '처음 그릴 때');
   assert.ok(src.includes('      else text.innerHTML = loginBoxHtml();'), '다시 그릴 때');
@@ -226,47 +204,8 @@ test('ui/mock-server.mjs: 127.0.0.1에만 귀를 열고, 화면 파일만 내준
   assert.ok(!src.includes('TeamClaude'));
 });
 
-// 2.0.66 — 「IRIS Doctor」 안내 한 줄. 바로가기가 **실제로 있을 때만** 보인다(서버가 실행기 단계의 기록 + 지금 그 파일이 있는지로 답한다).
-// 2.0.69(2026-12-02 사용자 결정 "바탕화면 바로가기 Doctor 는 필요없음 · 이미 깔린 사람은 그대로 둠") — 영구 시험:
-//   새 설치의 문은 시작 메뉴 하나. 안내는 시작 메뉴 것이 있으면 "윈도우 키 → IRIS Doctor",
-//   시작 메뉴 것은 없고 옛 판의 바탕화면 것만 남은 PC 에서만 "바탕화면의 「IRIS Doctor」", 어디에도 없으면 안내 없음.
-test('ui/index.html (2.0.69): 「IRIS Doctor」 안내는 바로가기가 있을 때만 — 시작 메뉴가 먼저, 완료 보고와 업데이트 완료가 같은 고르기, 없으면 "바로가기 하나뿐"', () => {
-  const src = html();
-  assert.ok(src.includes("const DOCTOR_HINT = 'IRIS가 열리지 않을 때는 키보드의 윈도우 키를 누르고 IRIS Doctor 라고 쳐서 여세요. 복구용 계정은 거기서 연결합니다.';"), '시작 메뉴 안내 글은 한 곳에 한 번');
-  assert.ok(src.includes("const DOCTOR_HINT_DESKTOP = 'IRIS가 열리지 않을 때는 바탕화면의 「IRIS Doctor」를 여세요. 복구용 계정은 거기서 연결합니다.';"), '옛 판의 바탕화면 것만 남은 PC 의 안내 글도 한 곳에 한 번');
-  assert.equal(src.split('복구용 계정은 거기서 연결합니다').length - 1, 2, '글은 두 상수에만 — 쓰는 자리에 따로 적지 않는다');
-  assert.equal(src.split('바탕화면의 「IRIS Doctor」를 여세요').length - 1, 1, '"바탕화면의 「IRIS Doctor」"는 옛 PC 용 상수 한 곳에만');
-  // 고르기는 한 함수: 시작 메뉴 것이 있으면 그것 · 없고 바탕화면 것이 있으면 그것 · 둘 다 없으면 빈 글
-  const pick = /function doctorHint\(startMenu, desktop\) \{ return ([^\n]+); \}/.exec(src);
-  assert.ok(pick, 'doctorHint 한 줄');
-  const hint = (startMenu, desktop) => new Function('startMenu', 'desktop', 'DOCTOR_HINT', 'DOCTOR_HINT_DESKTOP', `return ${pick[1]};`)(startMenu, desktop, 'MENU', 'DESK');
-  assert.equal(hint(true, false), 'MENU', '새 설치(시작 메뉴에만)');
-  assert.equal(hint(true, true), 'MENU', '둘 다 있으면 시작 메뉴 안내 — 바탕화면 것을 지워도 맞는 글');
-  assert.equal(hint(false, true), 'DESK', '옛 판의 바탕화면 것만 남은 PC');
-  assert.equal(hint(false, false), '', '어디에도 없으면 안내하지 않는다');
-  // 완료 보고: 서버의 답(doctor.startMenuShortcut · doctor.desktopShortcut)으로 고른다
-  assert.match(src, /const doctorLnk = !!\(rep\.doctor && rep\.doctor\.desktopShortcut === true\);/);
-  assert.ok(src.includes(`(doctorHint(doctorMenu, doctorLnk) ? '<p class="sub">' + doctorHint(doctorMenu, doctorLnk) + '</p>' : '')`), '완료 보고의 안내 줄');
-  // 업데이트 완료: 마지막 방송의 doctorStartMenu · doctorShortcut 으로 같은 함수가 고른다
-  assert.ok(src.includes(`(doctorHint(e.doctorStartMenu === true, e.doctorShortcut === true) ? '<br>' + doctorHint(e.doctorStartMenu === true, e.doctorShortcut === true) : '')`), '업데이트 완료의 안내 줄');
-  assert.ok(!/\? '<br>' \+ DOCTOR_HINT\b/.test(src) && !/\+ DOCTOR_HINT \+ '<\/p>'/.test(src), '상수를 쓰는 자리에서 직접 고르지 않는다');
-  // "바탕화면에 만든 것"은 사실대로, 바탕화면과 시작 메뉴를 **각각**(2026-11-28 두 번째 코드 검토 2-4):
-  //   둘 다 → "…둘뿐입니다(…시작 메뉴에도 있습니다)."   바탕화면만 → "…둘뿐입니다."
-  //   시작 메뉴만 → "…하나뿐입니다(…시작 메뉴에 있습니다)."   둘 다 없음 → "…하나뿐입니다."
-  assert.match(src, /const doctorMenu = !!\(rep\.doctor && rep\.doctor\.startMenuShortcut === true\);/);
-  assert.match(src, /const madeOnDesktop = doctorLnk\s*\?/);
-  const made = /const madeOnDesktop = doctorLnk\s*\? ([^\n]+)\n\s*: ([^\n]+);/.exec(src);
-  assert.ok(made, 'madeOnDesktop 의 두 갈래');
-  const say = (expr, doctorMenu) => new Function('doctorMenu', `return ${expr};`)(doctorMenu);
-  assert.equal(say(made[1], true), '바탕화면에 만든 것은 「IRIS」와 「IRIS Doctor」 바로가기 둘뿐입니다(「IRIS Doctor」는 시작 메뉴에도 있습니다).');
-  assert.equal(say(made[1], false), '바탕화면에 만든 것은 「IRIS」와 「IRIS Doctor」 바로가기 둘뿐입니다.', '시작 메뉴 것이 없으면 "시작 메뉴에도"를 말하지 않는다');
-  assert.equal(say(made[2], true), '바탕화면에 만든 것은 「IRIS」 바로가기 하나뿐입니다(「IRIS Doctor」 바로가기는 시작 메뉴에 있습니다).');
-  assert.equal(say(made[2], false), '바탕화면에 만든 것은 「IRIS」 바로가기 하나뿐입니다.');
-  assert.equal(src.split('시작 메뉴에도 있습니다').length - 1, 1, '"시작 메뉴에도"는 둘 다 있는 갈래 한 곳에만');
-  // 설치 전 안내(② 설치 위치)도 바깥에 만드는 것을 사실대로 말한다 — 2.0.69: 바탕화면에는 「IRIS」 하나, Doctor 는 시작 메뉴
-  assert.ok(src.includes('바탕화면에는 「IRIS」 바로가기 하나만 만듭니다. IRIS가 열리지 않을 때 쓰는 「IRIS Doctor」는 시작 메뉴에 둡니다.'));
-  assert.ok(!src.includes('「IRIS Doctor」 바로가기만 만듭니다'), '바탕화면에 Doctor 바로가기를 만든다고 말하지 않는다');
-  // 가짜 서버도 그 칸을 준다 — 깃발 없음 = 새 설치(시작 메뉴에만) · 옛 PC 는 --doctor-desktop · 없는 경우는 --no-doctor-shortcut
-  const mock = fs.readFileSync(path.join(UI, 'mock-server.mjs'), 'utf8');
-  assert.match(mock, /doctor: \{ desktopShortcut: flag\('doctor-desktop'\) && !flag\('no-doctor-shortcut'\), startMenuShortcut: !flag\('no-doctor-shortcut'\) && !flag\('no-doctor-startmenu'\) \}/);
+test('공식 로그인 화면에 옛 열쇠나 닥터 안내가 없다',()=>{
+  const src=html();
+  assert.doesNotMatch(src,/iris[- ]doctor|longkey|1년 열쇠|\/api\/online\/relay/i);
+  assert.match(src,/\/api\/online\/verify/);
 });

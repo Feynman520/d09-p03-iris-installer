@@ -29,7 +29,7 @@ async function start(over = {}) {
     installDocumentSkills: async () => ({ ok: true, state: 'done', commit: 'deadbee' }),
     startLogin: async (o) => { calls.startLogin.push(o.provider); return { ok: true, state: 'waiting', cli: 'pending', relay: 'pending', mode: 'piped' }; },
     loginStatus: async () => ({ state: 'waiting', cli: 'pending', relay: 'pending', reason: null, url: 'https://claude.com/cai/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A65416%2Fcallback' }),
-    startRelay: async () => ({ ok: true, state: 'done', accounts: 1 }),
+    verifyLogins: async () => ({ ok: true, state: 'done', accounts: 1 }),
     ...over,
   };
   const server = await startServer({
@@ -107,7 +107,7 @@ test('online/choice: 코덱스만 골라도 클로드는 이미 받아 두었으
   } finally { s.close(); }
 });
 
-test('online/status: 파이프 로그인이 알아낸 자동 복귀 주소(url)와 mode 가 상자에 실린다', async () => {
+test('로그인 상태에는 URL이나 옛 전달 방식이 남지 않는다', async () => {
   const s = await start();
   try {
     await toOnline(s.url, ['claude']);
@@ -116,9 +116,8 @@ test('online/status: 파이프 로그인이 알아낸 자동 복귀 주소(url)�
     const login = await (await post(s.url, '/api/online/login', { provider: 'claude' })).json();
     assert.equal(login.ok, true);
     const st = await getJson(s.url, '/api/online/status');
-    assert.equal(st.logins.claude.mode, 'piped');
-    assert.match(st.logins.claude.url, /localhost%3A65416/);
-    assert.doesNotMatch(st.logins.claude.url, /platform\.claude\.com/);
+    assert.equal(st.logins.claude.mode,undefined);
+    assert.equal(st.logins.claude.url,undefined);
   } finally { s.close(); }
 });
 

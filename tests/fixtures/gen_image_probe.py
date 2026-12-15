@@ -1,12 +1,5 @@
-"""Test probe for the shipped gen-image.py + codex-ready.py pair (tests/gen-image.test.mjs).
-
-Loads gen-image.py as a module and exercises one piece without any network or real codex:
-  pair <status.json>   real helper judges a status fixture (its relay read is replaced) -> what gen-image sees
-  cmd  <ref>...        gen_codex with a fake process -> the exact argument list it would have started
-
-usage: python gen_image_probe.py <tools-dir> pair|cmd [args...]
-"""
-import sys, json, pathlib, importlib.util
+"""Use fake output and never run Codex."""
+import importlib.util,json,pathlib,sys
 
 tools = pathlib.Path(sys.argv[1])
 mode = sys.argv[2]
@@ -17,13 +10,7 @@ spec = importlib.util.spec_from_file_location("gen_image", tools / "gen-image.py
 g = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(g)
 
-if mode == "pair":
-    status = json.loads(pathlib.Path(rest[0]).read_text(encoding="utf-8"))
-    real = g.load_codex_ready()
-    real.fetch_status = lambda timeout=5: status   # never touch the relay port from a test
-    g.load_codex_ready = lambda: real
-    print(json.dumps(g.codex_accounts()))
-elif mode == "manual":
+if mode=="manual":
     helper = g.load_codex_ready()
     helper.official_ready = lambda: (True, "ok")
     g.load_codex_ready = lambda: helper
@@ -45,13 +32,16 @@ elif mode == "cmd":
             seen["cmd"] = [str(c) for c in cmd]
             self.returncode = 1
 
-        def communicate(self, timeout=None):
+        def communicate(self,input=None,timeout=None):
+            assert input and b"PROMPT-TEXT" in input
             return b"", b"fake codex"
 
         def kill(self):
             pass
 
-    g.shutil.which = lambda name: "codex-fake"
+    helper = g.load_codex_ready()
+    helper.official_ready = lambda: (True, "ok")
+    g.load_codex_ready = lambda: helper
     g.subprocess.Popen = FakePopen
     ok, res = g.gen_codex("PROMPT-TEXT", "1024x1024", "high", rest, tools / "out.png", False)
     print(json.dumps({"ok": ok, "res": res, "cmd": seen.get("cmd")}))

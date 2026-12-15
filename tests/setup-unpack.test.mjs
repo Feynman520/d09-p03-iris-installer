@@ -15,7 +15,6 @@ import { run } from '../lib/run.mjs';
 import * as unpack from '../installer/setup/unpack.mjs';
 import * as relay from '../installer/setup/relay.mjs';
 import { isStageError } from '../installer/lib/errors.mjs';
-import { portableTeamclaudeConfigPath, resolveTeamclaudeConfigPath } from '../installer/lib/login.mjs';
 import { readReceipt } from '../installer/lib/receipt.mjs';
 
 const TAR = 'C:\\Windows\\System32\\tar.exe';
@@ -76,7 +75,7 @@ async function makePayload(label, { nodeVersion = '24.21.0', withMessenger = fal
   await zipFrom(hookSrc, path.join(payload, 'tools', 'hooks.zip'));
 
   // 낱개 파일 하나
-  put(path.join(payload, 'relay', 'teamclaude-manage.ps1'), '# manage\n');
+  put(path.join(payload, 'relay', 'helper.ps1'), '# manage\n');
 
   // gen-image: 섞여 사는 폴더(_agent\claude\tools)에 두 파일만 놓는 묶음(2.0.65 — 그 전에는 낱개 파일 하나였다)
   const genSrc = path.join(base, '_gen');
@@ -104,7 +103,7 @@ async function makePayload(label, { nodeVersion = '24.21.0', withMessenger = fal
     parts: {
       node: { kind: 'url', version: nodeVersion, file: `runtime/node-v${nodeVersion}.zip`, dest: '_agent/shared/tools/node' },
       uv: { kind: 'url', version: '0.12.14', file: 'runtime/uv-0.12.14.whl', dest: '_agent/shared/tools/uv/0.12.14' },
-      manage: { kind: 'file', file: 'relay/teamclaude-manage.ps1', dest: '_agent/shared/tools/teamclaude' },
+      helper: { kind: 'file', file: 'relay/helper.ps1', dest: '_agent/shared/tools/bundle' },
       'gen-image': { kind: 'dir', file: 'tools/gen-image.zip', dest: '_agent/claude/tools' },
       'document-mcp-wheelhouse': { kind: 'wheelhouse', file: 'tools/wheelhouse/', dest: '_agent/shared/tools/python-wheelhouse/document-mcp', expectedCount: 2 },
       hooks: { kind: 'dir', file: 'tools/hooks.zip', dest: '_agent/claude/scripts' },
@@ -195,7 +194,7 @@ test('unpack: 부품 종류마다 잠금표 dest 로 간다(겉껍질·판폴더
   assert.equal(fs.readFileSync(at('_agent', 'shared', 'tools', 'uv', '0.12.14', 'uv.exe'), 'utf8'), 'fake uv.exe');
 
   // ③ 낱개 파일은 dest **폴더** 안에 원래 이름으로
-  assert.ok(fs.existsSync(at('_agent', 'shared', 'tools', 'teamclaude', 'teamclaude-manage.ps1')));
+  assert.ok(fs.existsSync(at('_agent', 'shared', 'tools', 'bundle', 'helper.ps1')));
   // ③-2 그림 도구 묶음: 두 파일이 섞여 사는 폴더 바로 밑에(하위 폴더를 만들지 않는다)
   assert.deepEqual(fs.readdirSync(at('_agent', 'claude', 'tools')).sort(), ['codex-ready.py', 'gen-image.py']);
 
@@ -291,7 +290,7 @@ test('unpack: 옛 사본을 .prev 로 옮기지 못하면(다른 프로그램이
 });
 
 test('unpack: 바꿀 부품이 있는데 설치 폴더의 우리 프로그램이 돌고 있으면 아무것도 옮기기 전에 목록과 함께 멈춘다', async () => {
-  // 2026-09-17 실제 사용자 실측(2.0.4): 한도 화면 서버가 teamclaude-dash 를 붙잡아 9번째 부품에서 EBUSY.
+  // 2026-09-17 실제 사용자 실측(2.0.4): 한도 화면 서버가 bundle-dash 를 붙잡아 9번째 부품에서 EBUSY.
   const v1 = await makePayload('busy-v1', { nodeVersion: '24.21.0' });
   const ctx = makeCtx('busy', { built: v1 });
   ctx.verifiers = passAll(v1.lock);
@@ -301,13 +300,13 @@ test('unpack: 바꿀 부품이 있는데 설치 폴더의 우리 프로그램이
   const v2 = await makePayload('busy-v2', { nodeVersion: '25.0.0' });
   const ctx2 = makeCtx('busy', { built: v2, root: ctx.root });
   ctx2.verifiers = passAll(v2.lock);
-  const holders = [{ pid: 4321, name: 'node.exe', exe: null, what: 'teamclaude-dash\\server.mjs' }];
+  const holders = [{ pid: 4321, name: 'node.exe', exe: null, what: 'bundle-dash\\server.mjs' }];
   ctx2.processes = { list: async () => holders };
   await assert.rejects(unpack.run(ctx2), (err) => {
     assert.ok(isStageError(err));
     assert.equal(err.code, 'E-UNPACK');
     assert.match(err.message, /IRIS 프로그램 1개가 아직 실행 중/);
-    assert.match(err.message, /node\.exe\(PID 4321, teamclaude-dash\\server\.mjs\)/);
+    assert.match(err.message, /node\.exe\(PID 4321, bundle-dash\\server\.mjs\)/);
     assert.deepEqual(err.detail.holders, holders);
     assert.ok(err.detail.willPlace.includes('node'));
     return true;
@@ -425,7 +424,7 @@ test('env: 심 내용은 ASCII·CRLF 이고 전부 %~dp0 상대다', async () =>
   // node·git·python·py 는 늘, codex 는 늘, claude 는 아직(⑥-2 뒤)
   const names = fs.readdirSync(shims).sort();
   // 2.0.35: 중계기 자가 기동 3종(relay-ensure.cmd/.mjs·relay-autostart.vbs)이 함께 놓인다
-  assert.deepEqual(names, ['codex.cmd', 'git.cmd', 'node.cmd', 'py.cmd', 'python.cmd', 'relay-autostart.vbs', 'relay-ensure.cmd', 'relay-ensure.mjs', 'uv.cmd']);
+  assert.deepEqual(names, ['codex.cmd', 'git.cmd', 'node.cmd', 'py.cmd', 'python.cmd', 'uv.cmd']);
   assert.ok(pending.some((p) => /Claude Code/.test(p.capability)), 'claude 심은 온라인 단계로 미뤄진다');
   assert.equal(recorded.claudeShim.written, false);
 
@@ -443,15 +442,13 @@ test('env: 심 내용은 ASCII·CRLF 이고 전부 %~dp0 상대다', async () =>
   // uv 심은 잠금표 dest 의 판 폴더를 가리킨다
   assert.match(fs.readFileSync(path.join(shims, 'uv.cmd'), 'ascii'), /uv\\0\.12\.14\\uv\.exe/);
 
-  // 환경변수 네 개 + 연습이라 레지스트리는 건드리지 않았다
-  assert.equal(recorded.vars.ANTHROPIC_BASE_URL, 'http://127.0.0.1:3456');
+  assert.equal(recorded.vars.ANTHROPIC_BASE_URL, undefined);
   assert.equal(recorded.vars.CLAUDE_CONFIG_DIR, path.join(ctx.root, '_agent', 'claude'));
   assert.equal(recorded.vars.CODEX_HOME, path.join(ctx.root, '_agent', 'codex'));
-  assert.equal(recorded.vars.TEAMCLAUDE_CONFIG, portableTeamclaudeConfigPath(ctx.root));
+  assert.equal(recorded.vars.TEAMCLAUDE_CONFIG, undefined);
   assert.equal(recorded.userEnv.applied, false);
   assert.equal(recorded.userEnv.skippedReason, 'IRIS_INSTALLER_NO_USER_ENV=1');
-  // 뒤 단계(⑥-3 로그인·⑥-4 중계기)가 쓰는 값이라 recorded.env 에도 있어야 한다
-  assert.equal(recorded.env.TEAMCLAUDE_CONFIG, portableTeamclaudeConfigPath(ctx.root));
+  assert.equal(recorded.env.TEAMCLAUDE_CONFIG, undefined);
 
   // 뒤 단계용 PATH 앞자리
   const first = recorded.env.PATH.split(';').slice(0, 4);
@@ -493,55 +490,13 @@ test('env: 두 번째 실행은 심 파일을 바꾸지 않는다', async () => 
   assert.deepEqual(snapshot(shims), before);
 });
 
-test('env: 영수증 env 에 teamclaudeConfig 를 남기고, relay 가 만드는 파일과 같은 자리다', async () => {
-  const built = await makePayload('receipt-env');
-  const ctx = makeCtx('receipt-env', { built });
-  ctx.verifiers = passAll(built.lock);
-  // 엔진(T18)이 넘겨주는 v2 영수증을 흉내 낸다.
-  ctx.receipt = { schema: 2, soul: { root: ctx.root, name: 'IRIS' }, setup: {}, online: {} };
-  await unpack.run(ctx);
-  const { recorded } = await unpack.runEnv(ctx);
-
-  const want = portableTeamclaudeConfigPath(ctx.root);
-
-  // ① ctx.receipt (엔진이 단계 끝에 통째로 저장하는 객체)
-  assert.equal(ctx.receipt.env.teamclaudeConfig, want);
-  assert.equal(ctx.receipt.env.TEAMCLAUDE_CONFIG, want);
-  assert.equal(ctx.receipt.env.CLAUDE_CONFIG_DIR, path.join(ctx.root, '_agent', 'claude'));
-  assert.equal(ctx.receipt.env.CODEX_HOME, path.join(ctx.root, '_agent', 'codex'));
-  assert.equal(ctx.receipt.env.ANTHROPIC_BASE_URL, 'http://127.0.0.1:3456');
-  assert.equal(ctx.receipt.env.shims, path.join(ctx.root, '_agent', 'shared', 'shims'));
-  assert.equal(ctx.receipt.env.applied, false, '연습 실행이라 레지스트리에 걸지 않았다고 남아야 한다');
-  assert.equal(ctx.receipt.env.skippedReason, 'IRIS_INSTALLER_NO_USER_ENV=1');
-  assert.equal(recorded.receiptEnv.teamclaudeConfig, want);
-
-  // ② 디스크의 영수증 -- 엔진 없이 이 단계만 불러도 읽힌다
-  assert.equal(readReceipt(ctx.root)?.env?.teamclaudeConfig, want);
-
-  // 2.0.38: 코덱스는 구독 선택과 상관없이 깔리고 켜진 것으로 남는다(IRIS 창이 두 단추를 다 띄우는 근거)
-  assert.equal(ctx.receipt.installed.codex.active, true);
-  assert.equal(ctx.receipt.installed.codex.state, 'installed');
-  assert.equal(readReceipt(ctx.root)?.installed?.codex?.active, true);
-
-  // ③ login.mjs 의 실제 해석기가 그 값을 1순위로 집는다
-  assert.equal(resolveTeamclaudeConfigPath({ root: ctx.root, env: {}, readReceiptFn: readReceipt }), want);
-
-  // ④ ⑤-7 relay 가 **바로 그 파일**을 만든다
-  await relay.run(ctx);
-  assert.ok(fs.existsSync(want), 'relay 가 영수증이 가리키는 자리에 설정을 만들어야 한다');
-  // 2026-09-17(2.0.8): 기본 틀(proxy.port 3456 포함)로 만든다 — 계정은 0.
-  const cfgWritten = JSON.parse(fs.readFileSync(want, 'utf8'));
-  assert.deepEqual(cfgWritten.accounts, []);
-  assert.equal(cfgWritten.proxy.port, 3456);
-});
-
 test('env: 영수증이 없어도(엔진 없이 단독 호출) 멈추지 않는다', async () => {
   const built = await makePayload('receipt-none');
   const ctx = makeCtx('receipt-none', { built });
   ctx.verifiers = passAll(built.lock);
   await unpack.run(ctx);
   const { recorded } = await unpack.runEnv(ctx); // ctx.receipt 없음
-  assert.equal(recorded.receiptEnv.teamclaudeConfig, portableTeamclaudeConfigPath(ctx.root));
+  assert.equal(recorded.receiptEnv.teamclaudeConfig, undefined);
 });
 
 test('env: IRIS_INSTALLER_NO_USER_ENV 가 없으면 주입된 userpath 로만 쓴다', async () => {
@@ -561,10 +516,10 @@ test('env: IRIS_INSTALLER_NO_USER_ENV 가 없으면 주입된 userpath 로만 �
   const { recorded } = await unpack.runEnv(ctx);
   assert.deepEqual(
     calls.map((c) => c[0]),
-    ['path', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'ANTHROPIC_BASE_URL', 'TEAMCLAUDE_CONFIG'],
+    ['path', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME'],
   );
   assert.equal(calls[0][1], path.join(ctx.root, '_agent', 'shared', 'shims'));
-  assert.equal(calls.at(-1)[1], portableTeamclaudeConfigPath(ctx.root));
+  assert.equal(calls.at(-1)[1], recorded.vars.CODEX_HOME);
   assert.equal(recorded.userEnv.applied, false, 'recording 주입이면 applied=false 로 남는다');
 });
 
@@ -739,25 +694,25 @@ test('unpack: 진짜 lock.json 의 부품이 전부 배치표에 있다(뼈대·
   }
 });
 
-test('unpack (2.0.30): a file part living inside another part\'s folder (manage in teamclaude/) is re-placed when that folder was replaced', async () => {
-  // 2026-09-20 home desktop: 2.0.29 was the first update that changed the teamclaude part; the folder was set aside and
-  // re-extracted, but `manage` (teamclaude-manage.ps1, unchanged) was skipped because "the folder exists" -- the relay
+test('unpack (2.0.30): a file part living inside another part\'s folder (manage in bundle/) is re-placed when that folder was replaced', async () => {
+  // 2026-09-20 home desktop: 2.0.29 was the first update that changed the bundle part; the folder was set aside and
+  // re-extracted, but `manage` (helper.ps1, unchanged) was skipped because "the folder exists" -- the relay
   // could not be started afterwards ("cannot connect to the proxy"). Simulate the folder replacement: the file is gone,
   // the folder is there, the part identity is unchanged.
   const v1 = await makePayload('manage-refill-v1');
   const ctx = makeCtx('manage-refill', { built: v1 });
   ctx.verifiers = passAll(v1.lock);
   await unpack.run(ctx);
-  const managePs1 = path.join(ctx.root, '_agent', 'shared', 'tools', 'teamclaude', 'teamclaude-manage.ps1');
+  const managePs1 = path.join(ctx.root, '_agent', 'shared', 'tools', 'bundle', 'helper.ps1');
   assert.ok(fs.existsSync(managePs1), 'fresh install places the manage script');
   fs.rmSync(managePs1);
 
   const ctx2 = makeCtx('manage-refill', { built: v1, root: ctx.root });
   ctx2.verifiers = passAll(v1.lock);
   const { recorded } = await unpack.run(ctx2);
-  assert.ok(!recorded.skipped.includes('manage'), 'manage must not be skipped when its file is missing (folder only)');
-  assert.ok(recorded.placed.includes('manage'));
-  assert.ok(fs.existsSync(managePs1), 'the relay start script is back');
+  assert.ok(!recorded.skipped.includes('helper'), 'manage must not be skipped when its file is missing (folder only)');
+  assert.ok(recorded.placed.includes('helper'));
+  assert.ok(fs.existsSync(managePs1), 'the shared helper is back');
 });
 
 // ---------------------------------------------------------------------------

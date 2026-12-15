@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import {setTimeout as pause} from 'node:timers/promises';
 import {prepareMode} from '../installer/lib/official-gate.mjs';
-import {startLogin,loginStatus,startRelay} from '../installer/lib/online.mjs';
+import {startLogin,loginStatus,verifyLogins} from '../installer/lib/online.mjs';
 import {newReceiptV2,writeReceipt,readReceipt} from '../installer/lib/receipt.mjs';
 
 const repo=path.dirname(import.meta.dirname);
@@ -42,12 +42,12 @@ test('설치한 두 공식 프로그램을 통해 로그인과 확인을 하고 
     assert.equal(readReceipt(root).login[provider].official,true);
   }
   const check={root,providers:['claude','chatgpt'],resolveConfigPathFn:unexpected};
-  assert.equal((await startRelay(check)).accounts,2);
-  assert.equal((await startRelay({root,resolveConfigPathFn:unexpected})).accounts,2);
+  assert.equal((await verifyLogins(check)).accounts,2);
+  assert.equal((await verifyLogins({root,resolveConfigPathFn:unexpected})).accounts,2);
   const receipt=JSON.stringify(readReceipt(root));
   assert.doesNotMatch(receipt,/fixture@|access_token|refresh_token|longkey/);
   fs.unlinkSync(path.join(root,'simulated-codex'));
-  assert.equal((await startRelay(check)).ok,false);
-  assert.equal((await startRelay({...check,providers:['claude']})).ok,true);
+  assert.equal((await verifyLogins(check)).ok,false);
+  assert.equal((await verifyLogins({...check,providers:['claude']})).ok,true);
   assert.equal(fs.existsSync(path.join(tools,'teamclaude')),false);
 });

@@ -86,7 +86,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import * as adapters from '../installer/setup/adapters.mjs';
 import { CLAUDE_START_NUDGES, CLAUDE_MAX_PERMISSIONS, claudeConfigJsonPath, claudeSettingsPath, codexConfigTomlPath } from '../installer/lib/firstrun.mjs';
-import { CODEX_RELAY_BASE_URL, CODEX_PROVIDER_ID } from '../installer/lib/shims.mjs';
 import { installClaude, readLock } from '../installer/lib/online.mjs';
 import { run } from '../lib/run.mjs';
 
@@ -332,7 +331,6 @@ export function leakedKeys(env, base = process.env) {
  * 부품(플러그인 · MCP 서버 · 파이썬)은 없다 — 그래서 MCP 서버는 뜨지 못하고(부산물), 훅이 부르는 실행 파일은 대역을 둔다:
  *   · shims\python.cmd   불린 인수를 _probe\hook-calls.log 에 한 줄 적고 0 으로 끝나는 대역(훅의 파워셸 꼴이 도는지 본다)
  *   · tools\node\node.exe 이 스크립트를 돌리는 node 의 사본(로그인 열쇠 알림 훅 · 코덱스 실행 꾸러미가 쓴다)
- *   · tools\iris-auth\    payload-src 의 실제 도구(읽기만 하는 --hook)
  * control: 'no-nudges' = 시작 안내창 "봤음" 키를 뺀다 · 'no-permissions' = 권한 씨앗을 뺀다(판정기가 잡는지 보는 대조군).
  */
 export async function seedSoul({ root, lock, deadUrl, control = null, nodeStandIn = true, log = () => {} }) {
@@ -351,10 +349,6 @@ export async function seedSoul({ root, lock, deadUrl, control = null, nodeStandI
   const nodeDst = adapters.nodeExePath(root);
   fs.mkdirSync(path.dirname(nodeDst), { recursive: true });
   if (nodeStandIn) { try { fs.linkSync(process.execPath, nodeDst); } catch { fs.copyFileSync(process.execPath, nodeDst); } }
-  const authSrc = path.join(REPO, 'payload-src', 'tools', 'iris-auth');
-  const authDst = adapters.authToolDir(root);
-  fs.mkdirSync(authDst, { recursive: true });
-  for (const f of fs.readdirSync(authSrc)) { if (f.endsWith('.mjs')) fs.copyFileSync(path.join(authSrc, f), path.join(authDst, f)); }
 
   const logs = [];
   const ctx = {
@@ -373,12 +367,10 @@ export async function seedSoul({ root, lock, deadUrl, control = null, nodeStandI
   const result = await adapters.run(ctx);
 
   const changed = [];
-  // 살아 있는 중계기에 닿지 않게: config.toml 의 중계기 주소만 죽은 주소로(설치기 상수로 찾아 바꾼다).
   const toml = codexConfigTomlPath(root);
   const before = fs.readFileSync(toml, 'utf8');
-  const relayOrigin = new URL(CODEX_RELAY_BASE_URL).origin;
-  if(lock?.package?.gateMode==='official'){
-    if(before.includes(relayOrigin)||/^\s*model_provider\s*=|^\s*\[model_providers\./m.test(before))
+  {
+    if(/127\.0\.0\.1:3456|^\s*model_provider\s*=|^\s*\[model_providers\./m.test(before))
       throw new Error('새 설치에 이전 연결 설정이 남아 있습니다.');
     const u=new URL(deadUrl);
     if(u.hostname!=='127.0.0.1'||u.protocol!=='http:'||!u.port||['3456','3457','3458'].includes(u.port))
@@ -386,10 +378,6 @@ export async function seedSoul({ root, lock, deadUrl, control = null, nodeStandI
     const isolated='openai_base_url = "'+u.origin+'/v1"\nchatgpt_base_url = "'+u.origin+'"\nforced_login_method = "chatgpt"\n';
     fs.writeFileSync(toml,isolated+before,'utf8');
     changed.push('codex config.toml: official endpoints -> dead address');
-  }else{
-  if (!before.includes(relayOrigin)) throw new Error(`config.toml 에 중계기 주소(${CODEX_PROVIDER_ID})가 없다 — 설치기가 쓰는 꼴이 바뀌었다`);
-  fs.writeFileSync(toml, before.split(relayOrigin).join(deadUrl), 'utf8');
-  changed.push('codex config.toml: relay origin -> dead address');
   }
 
   if (control === 'no-nudges') {

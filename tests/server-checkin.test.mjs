@@ -58,7 +58,7 @@ async function start(seen = {}) {
       installDocumentSkills: async () => ({ ok: true, state: 'done', commit: 'deadbee' }),
       startLogin: async () => ({ ok: true, state: 'waiting', cli: 'pending', relay: 'pending' }),
       loginStatus: async () => ({ state: 'done', cli: 'done', relay: 'done', reason: null }),
-      startRelay: async () => ({ ok: true, state: 'done', accounts: 1 }),
+      verifyLogins: async () => ({ ok: true, state: 'done', accounts: 1 }),
     },
     relayRecheckFn: async () => ({ at: '2026-11-30T00:00:00.000Z', items: [] }),
     reportFetchFn: async () => ({ status: 200 }),

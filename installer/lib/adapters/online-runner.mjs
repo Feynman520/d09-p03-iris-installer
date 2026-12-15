@@ -7,17 +7,10 @@
 //   installClaude({ root, ... })           -> { ok, state, source, code }
 //   installDocumentSkills({ root, ... })   -> { ok, state, commit, code }
 //   startLogin({ provider, root, ... })    -> { ok, state, reason }
-//   loginStatus({ provider, root, ... })   -> { state, cli, relay, reason }
-//   startRelay({ root, ... })              -> { ok, state, accounts }
-//   longKeyAvailability({ root, ... })     -> { available, reason }            (읽기만)
-//   startLongKey({ root, onFinish, ... })  -> { ok, state, already?, reason? }
-//   longKeyStatus({ root })                -> { state, url, expiresAt, reason, message }
-//   stopLongKey({ root })                  -> { stopped }                      (자기가 띄운 PID 만)
-
+//   loginStatus, verifyLogins only report the installed programs' login status.
 export const NOT_IMPLEMENTED = 'E-NOT-IMPLEMENTED';
 
-// 화면에 그대로 나갈 한 문장. "중계기"라고만 쓴다 — 사용자에게 보이는 글에
-// 중계기의 제품 이름을 쓰지 않는다(설계-v2 7절).
+// 오류 원문이나 로그인 정보를 내보내지 않고 다시 시도할 방법을 알려 준다.
 const MESSAGE = '온라인 묶음이 아직 이 패키지에 들어 있지 않습니다.';
 
 function notImplemented(detail) {
@@ -44,11 +37,6 @@ export function createOnlineRunner({ importer = () => import('../online.mjs') } 
     installDocumentSkills: (args) => call(importer, 'installDocumentSkills', args),
     startLogin: (args) => call(importer, 'startLogin', args),
     loginStatus: (args) => call(importer, 'loginStatus', args),
-    startRelay: (args) => call(importer, 'startRelay', args),
-    // 2.0.66 — 「1년 열쇠 받기(권장)」 카드. 로그인이 끝난 뒤 사람이 누를 때만 쓰인다(완료 판정과 무관).
-    longKeyAvailability: (args) => call(importer, 'longKeyAvailability', args),
-    startLongKey: (args) => call(importer, 'startLongKey', args),
-    longKeyStatus: (args) => call(importer, 'longKeyStatus', args),
-    stopLongKey: (args) => call(importer, 'stopLongKey', args),
+    verifyLogins: (args) => call(importer, 'verifyLogins', args),
   };
 }

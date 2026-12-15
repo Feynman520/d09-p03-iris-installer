@@ -178,10 +178,8 @@ export function setInstalled(receipt, name, info) {
   return receipt;
 }
 
-// Shape = task-13-brief.md: login.<provider> = {cli, relay, relayMethod, at}.
-// `cli`/`relay` are booleans (never secrets); `relayMethod` is 'import' or
-// 'login' (which mechanism registered the account with TeamClaude).
-export function setLogin(receipt, provider, { cli, relay, relayMethod }) {
-  receipt.login[provider] = { cli, relay, relayMethod, at: new Date().toISOString() };
+// 로그인 성공 여부만 남긴다.
+export function setLogin(receipt, provider, { cli }) {
+  receipt.login[provider] = { cli:!!cli, official:true, state:cli?'done':'waiting', at:new Date().toISOString() };
   return receipt;
 }

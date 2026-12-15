@@ -9,9 +9,6 @@ import {
 import { writeShims } from '../installer/lib/shims.mjs';
 import { writeMinimalSoulState } from '../installer/lib/soulstate.mjs';
 import { readReceipt } from '../installer/lib/receipt.mjs';
-import {
-  portableTeamclaudeConfigDir, portableTeamclaudeConfigPath, resolveTeamclaudeConfigPath,
-} from '../installer/lib/login.mjs';
 import { run } from '../lib/run.mjs';
 
 const TAR = 'C:\\Windows\\System32\\tar.exe';
@@ -150,9 +147,9 @@ test('install: unpacks parts, writes shims/soul-state/receipt, then skips on re-
   // sees the pinned bundled versions before anything on the system PATH)
   const shimDir = path.join(root, '_agent', 'shared', 'shims');
   const shims = fs.readdirSync(shimDir).sort();
-  assert.deepEqual(shims, ['claude.cmd', 'git.cmd', 'node.cmd', 'py.cmd', 'python.cmd', 'relay-autostart.vbs', 'relay-ensure.cmd', 'relay-ensure.mjs']);
+  assert.deepEqual(shims, ['claude.cmd', 'git.cmd', 'node.cmd', 'py.cmd', 'python.cmd']);
   const claudeShim = fs.readFileSync(path.join(shimDir, 'claude.cmd'), 'utf8');
-  assert.ok(claudeShim.includes('ANTHROPIC_BASE_URL=http://127.0.0.1:3456'));
+  assert.doesNotMatch(claudeShim,/3456|relay-ensure/);
   assert.ok(claudeShim.includes('CLAUDE_CONFIG_DIR=%~dp0..\\..\\claude'));
   assert.ok(claudeShim.includes('%~dp0..\\tools\\claude\\claude.cmd'));
   assert.ok(/\r\n/.test(claudeShim), 'shims must be CRLF');
@@ -522,7 +519,7 @@ test('install: a throwing onProgress listener cannot take the install down', asy
 test('writeShims: no agent chosen -> runtime shims only; both -> plus two agent shims', () => {
   const root = path.join(tmp, 'shims-none');
   writeShims(root, []);
-  assert.deepEqual(fs.readdirSync(path.join(root, '_agent', 'shared', 'shims')).sort(), ['git.cmd', 'node.cmd', 'py.cmd', 'python.cmd', 'relay-autostart.vbs', 'relay-ensure.cmd', 'relay-ensure.mjs']);
+  assert.deepEqual(fs.readdirSync(path.join(root, '_agent', 'shared', 'shims')).sort(), ['git.cmd', 'node.cmd', 'py.cmd', 'python.cmd']);
   for (const f of ['git.cmd', 'python.cmd', 'py.cmd']) {
     const text = fs.readFileSync(path.join(root, '_agent', 'shared', 'shims', f), 'utf8');
     assert.ok(/^[\x00-\x7F]*$/.test(text) && /\r\n$/.test(text) && !/[^\r]\n/.test(text), `${f} must be ASCII + CRLF`);
@@ -534,7 +531,7 @@ test('writeShims: no agent chosen -> runtime shims only; both -> plus two agent 
   writeShims(root2, ['claude', 'codex']);
   assert.deepEqual(
     fs.readdirSync(path.join(root2, '_agent', 'shared', 'shims')).sort(),
-    ['claude.cmd', 'codex.cmd', 'git.cmd', 'node.cmd', 'py.cmd', 'python.cmd', 'relay-autostart.vbs', 'relay-ensure.cmd', 'relay-ensure.mjs'],
+    ['claude.cmd', 'codex.cmd', 'git.cmd', 'node.cmd', 'py.cmd', 'python.cmd'],
   );
   const codex = fs.readFileSync(path.join(root2, '_agent', 'shared', 'shims', 'codex.cmd'), 'utf8');
   assert.ok(codex.includes('CODEX_HOME=%~dp0..\\..\\codex'));
@@ -569,53 +566,14 @@ test('install with a recording userpath (--no-user-env): receipt.env.applied=fal
   assert.equal(receipt.env.pathAdded, false);
   // The values themselves are still recorded -- that is what the agent reads.
   assert.equal(receipt.env.CLAUDE_CONFIG_DIR, path.join(root, '_agent', 'claude'));
-  assert.equal(receipt.env.ANTHROPIC_BASE_URL, 'http://127.0.0.1:3456');
+  assert.equal(receipt.env.ANTHROPIC_BASE_URL, undefined);
   assert.equal(readReceipt(root).env.applied, false);
   // ...and every write that a real run would have made was seen, not made.
-  // (I2, 2026-09-12) TEAMCLAUDE_CONFIG is now one of them -- recorded here,
-  // written for real on a normal install, so the relay's account file lives
-  // in the soul instead of %USERPROFILE%\.config.
   assert.deepEqual(record.map((r) => r.op + ':' + (r.name ?? 'Path')), [
     'addUserPath:Path', 'setUserEnv:CLAUDE_CONFIG_DIR', 'setUserEnv:CODEX_HOME',
-    'setUserEnv:ANTHROPIC_BASE_URL', 'setUserEnv:TEAMCLAUDE_CONFIG',
   ]);
-  const teamclaudeConfig = portableTeamclaudeConfigPath(root);
-  assert.equal(record.find((r) => r.name === 'TEAMCLAUDE_CONFIG').value, teamclaudeConfig);
-  assert.equal(receipt.env.TEAMCLAUDE_CONFIG, teamclaudeConfig);
-  assert.equal(receipt.env.teamclaudeConfig, teamclaudeConfig);
-  // The folder itself is created even on a rehearsal -- the login step's
-  // first spawn points at it before anything writes the file.
-  assert.ok(fs.existsSync(portableTeamclaudeConfigDir(root)), 'portable-state/teamclaude dir was not created');
-  // ...and login.mjs reads the path back out of the receipt on this PC,
-  // where %USERPROFILE%\.config\teamclaude.json is a real, live file.
-  assert.equal(resolveTeamclaudeConfigPath({ root, env: {}, homedir: () => 'X:\\fake-home' }), teamclaudeConfig);
-});
-
-// I2: the same on a normal (non-rehearsal) install -- the previous value of
-// an existing TEAMCLAUDE_CONFIG is kept in receipt.env.previous so a later
-// uninstall can put it back.
-test('install: TEAMCLAUDE_CONFIG is set and its previous value recorded', async () => {
-  const work = path.join(tmp, 'case-teamclaude-config');
-  const { zipRoot, manifest, lock } = await makeFakePayload(work);
-  const root = path.join(work, 'NOVA');
-  const events = [];
-  const deps = fakeDeps(events);
-  deps.userpath = {
-    addUserPath: async (dir) => ({ changed: true, before: '', after: dir }),
-    setUserEnv: async (name) => ({
-      changed: true,
-      previous: name === 'TEAMCLAUDE_CONFIG' ? 'X:\\fake-home\\.config\\teamclaude.json' : null,
-    }),
-  };
-
-  const receipt = await install({
-    root, name: 'NOVA', zipRoot, manifest, lock, choice: CHOICE, existing: 'none', ...deps,
-  });
-
-  assert.equal(receipt.env.applied, true);
-  assert.equal(receipt.env.teamclaudeConfig, portableTeamclaudeConfigPath(root));
-  assert.equal(receipt.env.previous.TEAMCLAUDE_CONFIG, 'X:\\fake-home\\.config\\teamclaude.json');
-  assert.equal(readReceipt(root).env.teamclaudeConfig, portableTeamclaudeConfigPath(root));
+  assert.equal(receipt.env.TEAMCLAUDE_CONFIG,undefined);
+  assert.equal(receipt.env.ANTHROPIC_BASE_URL,undefined);
 });
 
 test('writeMinimalSoulState returns written=false when a soul already lives there', () => {

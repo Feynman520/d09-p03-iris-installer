@@ -23,21 +23,17 @@ export function installedMode(root,io=fs){
   return data.mode;
 }
 export function checkGateUpgrade(root,lock,io=fs) {
-  if(lock?.package?.gateMode!=='official'||!root)return;
+  if (!root) return;
   if(installedMode(root,io)==='legacy'){
     throw new Error('이 PC는 기존 연결 방식을 유지하도록 설정되어 있습니다. 새 IRIS Gate로 바꿀지 먼저 결정해 주세요. 설치 파일은 변경하지 않았습니다.');
   }
-}
-export function usesOfficial(ctx) {
-  const mode=installedMode(ctx?.root,ctx?.fs??fs);
-  if(mode)return mode==='official';
-  return ctx?.lock?.package?.gateMode==='official'||ctx?.receipt?.env?.gateMode==='official';
 }
 export function prepareMode(ctx){
   const {root}=ctx,io=ctx.fs??fs;
   const file=assertInside(root,modeFile(root),{fs:io});
   const mode=installedMode(root,io);
-  if(mode && io.existsSync(file))return false;
+  if(mode==='legacy')throw new Error('이전에 선택한 연결 설정을 보존했습니다. IRIS Gate 전환을 먼저 확인해 주세요.');
+  if(mode==='official' && io.existsSync(file))return false;
   io.mkdirSync(path.dirname(file),{recursive:true});
   const tmp=file+'.'+randomUUID()+'.tmp';
   try{
@@ -67,9 +63,9 @@ async function officialClient(root,provider){
   const env=clientEnv(root);
   return {status:()=>cli.officialStatus(provider,{env,tools}),login:signal=>cli.officialLogin(provider,signal,env,tools)};
 }
-const failed=(reason,message)=>({ok:false,state:'failed',cli:'pending',relay:'unused',official:true,reason,message});
-const ok=(reused=false)=>({ok:true,state:'done',cli:'done',relay:'unused',official:true,accounts:1,reused,reason:null});
-const waiting=()=>({ok:true,state:'waiting',cli:'pending',relay:'unused',official:true,reason:null});
+const failed=(reason,message)=>({ok:false,state:'failed',cli:'pending',official:true,reason,message});
+const ok=(reused=false)=>({ok:true,state:'done',cli:'done',official:true,accounts:1,reused,reason:null});
+const waiting=()=>({ok:true,state:'waiting',cli:'pending',official:true,reason:null});
 export async function officialLoginStep({provider,root,start=false,retry=false,client=officialClient,save=()=>{}}) {
   checkAgent(provider);
   const key=keyFor(root,provider);
@@ -82,7 +78,7 @@ export async function officialLoginStep({provider,root,start=false,retry=false,c
     try{return (await cli.status())?.state==='ok';}catch{return false;}
   };
   const remember=result=>{
-    save({state:result.state,cli:result.cli==='done',relay:false,official:true,reason:result.reason,reused:!!result.reused});
+    save({state:result.state,cli:result.cli==='done',official:true,reason:result.reason,reused:!!result.reused});
     return result;
   };
   if(!retry&&await inspect()){

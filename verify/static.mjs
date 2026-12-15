@@ -9,7 +9,6 @@ import { extractZip } from '../lib/zip.mjs';
 import { sanitize } from '../build/sanitize.mjs';
 import { loadRules, splitRepoStackPointers } from '../build/rules.mjs';
 import { agentShim } from '../installer/lib/shims.mjs';
-import { doctorBundleProblems, doctorTrustProblems, DOCTOR_PART_ZIP } from './doctor-bundle.mjs';
 import { bundledConsoleHost } from './console-host.mjs';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -63,9 +62,6 @@ function extractRootBlock(raw) {
 }
 
 // (I5) Where a `dir`-kind part's source lives. lock.json is the default, but
-// lock.parts.dash.source is an absolute path to this development PC's own
-// dashboard folder, so any other machine (a fresh clone, a second checkout)
-// needs a way to say where its copy is without editing a tracked file. The
 // env var wins when set; it is the same name build/collect.mjs honours.
 export function sourceEnvVar(name) {
   return `IRIS_${name.toUpperCase()}_SOURCE`;
@@ -329,32 +325,10 @@ async function main() {
     record('⑳ electron.exe in shipped face zip (IRIS 창 = Electron, not a browser tab)', electronOk, electronDetail);
     record('㉔ bundled console host in shipped face zip (conpty.dll + OpenConsole.exe beside every conpty.node)', hostOk, hostDetail);
 
-    // ⑥ shim template parity -- P01 daemon/wake.mjs re-implements P02
-    // installer/lib/shims.mjs's agentShim() byte-for-byte (it cannot import
-    // it: P01/P02 are separate deployed units -- see wake.mjs's header
-    // comment). Resolve P01's location the same way check ④ and collect.mjs
-    // do: lock.parts.face.source, resolved against ROOT_DIR.
     {
-      const wakePath = path.join(faceSource, 'daemon', 'wake.mjs');
-      if (!fs.existsSync(wakePath)) {
-        record(
-          '⑥ shim template parity (P01 wake() vs P02 shims.mjs)', false,
-          `P01 not found: ${wakePath} does not exist (override with ${sourceEnvVar('face')})`,
-        );
-      } else {
-        const { agentShimText } = await import(pathToFileURL(wakePath).href);
-        const mismatches = [];
-        for (const agent of ['claude', 'codex']) {
-          const a = agentShim(agent);
-          const b = agentShimText(agent);
-          if (a !== b) mismatches.push(agent);
-        }
-        record(
-          '⑥ shim template parity (P01 wake() vs P02 shims.mjs)',
-          mismatches.length === 0,
-          mismatches.length === 0 ? 'claude + codex identical' : `differ for: ${mismatches.join(', ')}`,
-        );
-      }
+      const {launchProblems}=await import('./launch-parity.mjs');
+      const errs=await launchProblems(faceSource);
+      record('⑥ 창과 설치기의 공식 프로그램 실행 방식 일치',!errs.length,errs.length?errs.join(', '):'Claude 및 Codex 구독 설정 일치');
     }
 
     // ⑦ (C2) the gate must also scan the repo's own tracked files -- not
@@ -451,9 +425,7 @@ async function main() {
       `${smoke.detail}; zip lib/={run,zip,net}.mjs ${packedLibOk && packedNetOk ? 'present' : 'MISSING'}, zip lock.json ${packedLockOk ? 'present' : 'MISSING'}`,
     );
 
-    // 옛 판에는 중계기와 대시보드가 모두 필요하다. 공식 로그인 판에는 둘 다 없어야 한다.
     const REQUIRED_PAYLOAD_FOLDERS = ['runtime','agents','face','tools','setup','policy','updater'];
-    if(lock.package?.gateMode!=='official')REQUIRED_PAYLOAD_FOLDERS.push('relay','dash');
     {
       const present = fs.readdirSync(payloadDir, { withFileTypes: true })
         .filter((e) => e.isDirectory())
@@ -723,29 +695,10 @@ async function main() {
       );
     }
 
-    // The IRIS Doctor part, unpacked once for ㉒ (its Windows-certificate wiring)
-    // and ㉓ (the bundle is whole). Unpacked beside the checked tree, not into
-    // it; removed in the finally below. null = the zip carries no such part.
-    const doctorZip = path.join(payloadDir, ...DOCTOR_PART_ZIP.split('/'));
-    let doctorDir = null;
-    if (fs.existsSync(doctorZip)) {
-      doctorDir = fs.mkdtempSync(path.join(os.tmpdir(), 'iris-verify-doctor-'));
-      extraTmpDirs.push(doctorDir);
-      await extractZip(doctorZip, doctorDir);
-    }
-
     // ㉒ (2.0.62, 2026-11-12 school network report) every Node that IRIS itself
     // starts trusts the Windows certificate store in addition to its bundled
     // roots -- security gear re-signing claude.ai with an agency certificate
-    // that Windows trusts made the installer report "blocked". Four launch
-    // points, checked in the zip that was packed (not the source tree):
-    // bootstrap.ps1 env line, server.mjs calling trustSystemRoots, the relay
-    // manage script, and the agent updater inside its own nested zip.
-    // 2.0.65 adds a fifth: the Claude SessionStart hook that runs the bundled
-    // node on iris-auth/status.mjs --hook. The hook command is a string the
-    // installer writes into settings.json, so the check reads the installer
-    // code that builds it (setup/adapters.mjs): the "only when empty" env line
-    // exists and the hook command is built with it in front.
+    // Inspect the installed copy of each launcher and the update component.
     {
       const problems = [];
       const read = (rel) => {
@@ -757,35 +710,27 @@ async function main() {
       const server = read('installer/server.mjs');
       if (!/import \{ trustSystemRoots \} from '\.\/lib\/systemca\.mjs'/.test(server) || !/const ca = trustSystemRoots\(\)/.test(server)) problems.push('server.mjs does not call trustSystemRoots()');
       if (!/setDefaultCACertificates/.test(read('installer/lib/systemca.mjs'))) problems.push('lib/systemca.mjs lacks setDefaultCACertificates');
-      const manualGate = lock.package?.gateMode === 'official';
-      if (manualGate) {
-        if (!server.includes("const claudeLoggedIn = () => installedMode(state.soul?.root)!=='official'") ||
-            !server.includes('if (!claudeLoggedIn())')) problems.push('공식 로그인에서 예전 열쇠 발급 요청이 차단되지 않습니다.');
-        const expectedAbsent=['teamclaude','manage','dash','iris-auth'];
+      {
+        if(lock.package?.gateMode!=='official')problems.push('공식 로그인 설정이 필요합니다.');
+        if(/\/api\/online\/(?:longkey|relay)|doctorPrepareFn|startRelay/.test(server)||!server.includes('POST /api/online/verify'))
+          problems.push('설치기 로그인 경로가 바뀌었습니다.');
+        const expectedAbsent=['teamclaude','manage','dash','iris-auth','iris-doctor'];
         for(const id of expectedAbsent){
           if(lock.parts[id] || manifest.parts[id])problems.push('자동전환 부품이 들어 있습니다. '+id);
         }
-        for(const file of ['payload/relay','payload/dash','payload/tools/iris-auth.zip','installer/patches/teamclaude']){
+        for(const file of ['payload/relay','payload/dash','payload/tools/iris-auth.zip','payload/tools/iris-doctor.zip','installer/patches/teamclaude',
+            ...['login','longkey','proxy','doctor-prepare','cabundle','mitmprobe'].map(p=>'installer/lib/'+p+'.mjs')]){
           if(fs.existsSync(path.join(tmpDir,file)))problems.push('제외한 파일이 남아 있습니다. '+file);
         }
         const cli=read('installer/lib/official-gate.mjs');
         if(!cli.includes('officialStatus(provider,{env,tools})') || !cli.includes('officialLogin(provider,signal,env,tools)'))problems.push('이 설치본의 공식 프로그램을 사용하지 않습니다.');
         const shims=read('installer/lib/shims.mjs');
         if(!shims.includes('rem IRIS Gate official')||!shims.includes('forced_login_method=chatgpt'))problems.push('공식 로그인 실행 설정이 없습니다.');
-      }else if (!/\$env:NODE_USE_SYSTEM_CA = '1'/.test(read('payload/relay/teamclaude-manage.ps1'))) problems.push('relay/teamclaude-manage.ps1 does not set NODE_USE_SYSTEM_CA');
+      }
       const adaptersSrc = read('installer/setup/adapters.mjs');
       if (!adaptersSrc.includes(`PS_TRUST_SYSTEM_CA = "if (-not $env:NODE_USE_SYSTEM_CA) { $env:NODE_USE_SYSTEM_CA = '1' }"`)) problems.push('setup/adapters.mjs lacks the only-when-empty NODE_USE_SYSTEM_CA line for hooks');
-      // The notice hook is built with psRunQuietTimed (inner time limit, always exit 0, no error text) -- not psRun, which the four blocking hooks keep.
-      if (manualGate) {
-        if (!adaptersSrc.includes('if(official)groups.SessionStart=groups.SessionStart.filter(') ||
-            !adaptersSrc.includes('if(official && Array.isArray(data.hooks?.SessionStart))') ||
-            !adaptersSrc.includes('historicalAuthNoticeCommands(nodeExePath(root),noticeScript)'))
-          problems.push('수동 로그인에서 기존 로그인 열쇠 만료 확인이 제거되지 않습니다.');
-      } else if (!adaptersSrc.includes("return `${PS_TRUST_SYSTEM_CA}; ${psRunQuietTimed({ waitMs: innerTimeoutMs, startupLimitMs }, node, script, '--hook')}`") || !/command: authNoticeHookCommand\(nodeExePath\(root\), authStatus\)/.test(adaptersSrc)) problems.push('setup/adapters.mjs: the login-key notice hook (node status.mjs --hook) is not built with the NODE_USE_SYSTEM_CA line');
-      // 2.0.66 adds a sixth: the one-year-key helper the installer starts with the bundled node when the person
-      // presses the card (installer/lib/longkey.mjs). Its child env gets the variable only when it is empty.
-      // (tests/online-longkey.test.mjs holds the same line against the source, so this check cannot drift unnoticed.)
-      if (!manualGate && !read('installer/lib/longkey.mjs').includes("if (childEnv.NODE_USE_SYSTEM_CA == null || childEnv.NODE_USE_SYSTEM_CA === '') childEnv.NODE_USE_SYSTEM_CA = '1';")) problems.push('lib/longkey.mjs does not set NODE_USE_SYSTEM_CA (only when empty) for the one-year-key helper');
+      if(!adaptersSrc.includes('historicalAuthNoticeCommands(nodeExePath(root),noticeScript)') ||
+         !adaptersSrc.includes('hooks.filter(h=>!known.has(h?.command))'))problems.push('옛 알림 제거 코드가 없습니다.');
       const updZip = path.join(payloadDir, 'updater', 'iris-updater.zip');
       if (!fs.existsSync(updZip)) problems.push('missing payload/updater/iris-updater.zip');
       else {
@@ -805,50 +750,15 @@ async function main() {
           fs.rmSync(updTmp, { recursive: true, force: true });
         }
       }
-      // Launch points added after the first five. Each one appends its own block
-      // here and pushes its name; the label and the count below are built from
-      // this list, so a new point never edits a number by hand.
-      const laterLaunchPoints = [];
-      // (2.0.66) the one-year-key helper: its check is the lib/longkey.mjs line above.
-      if (!manualGate) laterLaunchPoints.push('one-year-key helper');
-      // (2.0.66) IRIS Doctor: its start file launches the bundled node, and that
-      // Node probes the vendor servers itself (the "internet" group of a
-      // check-up). Read from the part zip that was packed: lib\trust.mjs adds the
-      // Windows roots, the entry file and the check-up worker call it, the start
-      // file fills NODE_USE_SYSTEM_CA only when it is empty, and neither the
-      // --use-system-ca flag nor NODE_OPTIONS is used (verify/doctor-bundle.mjs).
-      {
-        if (!doctorDir) problems.push(`missing payload/${DOCTOR_PART_ZIP}`);
-        else for (const p of doctorTrustProblems(doctorDir)) problems.push(`iris-doctor: ${p}`);
-        laterLaunchPoints.push('IRIS Doctor');
-      }
-      record(
-        manualGate ? '㉒ 공식 로그인 설치본의 윈도우 인증서 설정과 예전 열쇠 발급 차단 확인' :
-          `㉒ IRIS-started Node trusts the Windows certificate store too (installer, relay, updater, session-start hook${laterLaunchPoints.map((n) => `, ${n}`).join('')})`,
-        problems.length === 0,
-        problems.length === 0 && manualGate ? `설치 시작과 설치 서버, 업데이트, ${laterLaunchPoints.join(", ")} 확인` :
-        problems.length === 0 ? `${5 + laterLaunchPoints.length} launch point(s) wired` : problems.join('; '),
+      record('㉒ 설치기와 업데이트의 윈도우 인증서 및 공식 로그인 확인',
+        problems.length===0, problems.length===0?'이전 계정 프로그램과 발급 경로가 없습니다.':problems.join('; '),
       );
     }
 
-    // ㉓ (2.0.66) the IRIS Doctor part ships whole. Doctor compares its own
-    // files with the manifest.json inside its folder every time it starts and
-    // refuses to treat when one byte differs, and the installer's part
-    // verifier does the same comparison when it places the part -- so a
-    // bundle that is not exactly its manifest would fail every install. Checked
-    // on the zip that was packed: every listed file present with its sha256,
-    // nothing unlisted, no link, nothing that must not ship (AGENTS.md, tests,
-    // the pack tool and fault lab, local.json, iris-keys.json), the start
-    // file and both .ps1 helpers ASCII with CRLF line endings.
     {
-      const problems = doctorDir ? doctorBundleProblems(doctorDir) : [`missing payload/${DOCTOR_PART_ZIP}`];
-      let count = 0;
-      try { count = JSON.parse(fs.readFileSync(path.join(doctorDir, 'manifest.json'), 'utf8')).files.length; } catch { /* reported above */ }
-      record(
-        '㉓ IRIS Doctor bundle is whole (manifest sha256 for every file, nothing unlisted, no tests or instruction files, start file ASCII + CRLF)',
-        problems.length === 0,
-        problems.length === 0 ? `${count} file(s) match the bundle manifest` : problems.slice(0, 8).join('; '),
-      );
+      const ui=fs.readFileSync(path.join(tmpDir,'installer/ui/index.html'),'utf8');
+      const ok = !/iris[- ]doctor|teamclaude|longkey|\/api\/online\/relay/i.test(ui) && ui.includes('/api/online/verify');
+      record('㉓ 설치 화면에서 공식 로그인만 사용',ok,ok?'로그인 확인 경로 일치':'이전 화면이 남아 있습니다.');
     }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

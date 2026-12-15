@@ -21,6 +21,13 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
+# Node started under PowerShell 7 can pass its module search path to the
+# Windows PowerShell 5.1 launcher. Resolve built-ins from the matching host
+# first, including Get-FileHash. Never change the user or machine setting.
+if ($PSVersionTable.PSVersion.Major -eq 5) {
+  $env:PSModulePath = "$PSHOME\Modules;" + $env:PSModulePath
+}
+
 # Normalize away a trailing slash so downstream Join-Path calls do not end up
 # with doubled separators; the installer .cmd launcher already strips
 # %~dp0's trailing backslash, but bootstrap.ps1 can also be run directly for

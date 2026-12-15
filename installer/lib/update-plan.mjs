@@ -11,7 +11,7 @@
 //   항상: `unpack`(부품 교체) · `env`(심·PATH — 판 폴더 이름이 바뀐다) ·
 //         `adapters`(설정 안의 우리 항목이 새 경로를 가리켜야 한다)
 //   조건부: `venv`  — python·uv·바퀴집·pyyaml 중 하나라도 판이 바뀌었을 때
-//           `relay` — 실행기·바로가기가 가리키는 부품(node·face·dash·중계기 등)의
+//           `relay` — 바로가기가 가리키는 부품이 바뀌면 다시 만든다.
 //                     판이 바뀌었을 때
 //   그대로 둠: `skeleton`·`structure`·`ontology`·`checks`
 //       — 이 넷은 "그 사람의 영혼"을 만드는 단계다. 폴더·지침·목록 카드는 이미
@@ -31,9 +31,8 @@ export const VENV_PARTS = Object.freeze(['python', 'uv', 'document-mcp-wheelhous
 // 이 부품들의 판이 바뀌면 실행기·바로가기(⑤-7)를 다시 쓴다 — 전부 `.cmd` 안에
 // 판 폴더 이름이 그대로 박히는 부품들이다.
 // `mcp-relay` 는 실행기(`<이름> Face.cmd`)의 공용 중계기 kick 줄 때문에 여기에 있다(설계-MCP중계기.md 7절).
-// `iris-doctor`(2.0.66)는 「IRIS Doctor」 바로가기 때문에 여기에 있다 — 바로가기는 실행기 단계(⑤-7)가 만들므로, 이미 설치된 PC 는
 // 이 부품이 새로 생기거나 바뀔 때 그 단계가 다시 돌아야 바탕화면 · 시작 메뉴에 입구가 생긴다.
-export const RELAY_PARTS = Object.freeze(['node', 'face', 'dash', 'teamclaude', 'manage', 'updater', 'messenger', 'mcp-relay', 'iris-doctor']);
+export const RELAY_PARTS = Object.freeze(['node', 'face', 'updater', 'messenger', 'mcp-relay']);
 
 // 업데이트가 건드리지 않는 단계(사람의 영혼 쪽).
 export const KEEP_DONE = Object.freeze(['skeleton', 'structure', 'ontology', 'checks']);

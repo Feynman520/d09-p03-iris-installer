@@ -1,9 +1,6 @@
 // verify/upgrade.mjs -- 업그레이드 게이트 (2.0.31, 2026-09-20)
 //
-// 배경: 2.0.29 「업데이트」가 teamclaude 폴더를 새로 놓으면서 그 안의 낱개 파일 부품
-// (teamclaude-manage.ps1)을 건너뛰어 중계기가 켜지지 않았다. 새 판을 처음부터 설치하는
-// 시험(verify/e2e.mjs)은 통과했다 -- 깨진 것은 "옛 판 위에 새 판을 얹는" 길이었고, 그 길을
-// 자동으로 밟는 시험이 없었다. 이 스크립트는 그 길을 매 판 밟는다:
+// 이전 버전에서 사용한 설정과 파일을 유지하며 공식 로그인으로 전환되는지 확인한다.
 //
 //   ① 옛 판 설치   직전 판 zip(기본 = _build/out-<판>/ 가운데 새 판보다 낮은 최고 판)의
 //                 installer/server.mjs 를 실제 자식 프로세스로 띄워 연습용 루트(C:\IRIS-upg)에
@@ -14,15 +11,11 @@
 //                 ⓒ 새 판 잠금표의 **모든 부품이 제자리에 있다**(낱개 파일 = 그 파일, 폴더 = 비어 있지 않음,
 //                    slot 이 좁혀진 부품은 그 slot) -- 2.0.29 사고를 잡는 검사
 //                 ⓓ 옛↔새 잠금표에서 지문·판이 바뀐 부품은 업데이트 시작 시각 뒤에 다시 놓였다
-//                 ⓔ 실행 파일 문법: teamclaude-manage.ps1 (PowerShell 파서), 창·대시보드·중계기의 진입 .mjs/.js (node --check)
 //                 ⓕ 인수 문서 state 가 업데이트 전과 같다(setup-incomplete 로 굴러떨어지지 않음)
 //                 ⓖ 사용자 자료(연습용으로 심은 파일)가 그대로다
 //                 ⓚ 업데이트 전 코덱스 대화(연결 이름 openai)가 업데이트 뒤 IRIS 창의 재개 호환으로 지금 연결 이름에 맞춰진다(2.0.54)
 //                 ⓛ 업데이트 전에 깔려 있던 선택 모듈(IRIS Cowork 등)이 새 판 잠금표에 없어도 한 바이트도 달라지지 않는다 — 판·공식 표시·
 //                    로그인 state(2.0.64, IRIS Cowork를 설치 패키지에서 뺀 판부터. 옛 판이 IRIS Cowork를 동봉한 2.0.63 이하에서 올 때 실제로 잰다)
-//                 ⓜ IRIS Doctor(새 판이 2.0.66 이상이면 잠금표에 그 부품이 **반드시** 있어야 한다 — 없으면 실패): 부품이 제자리에 있고 지문 목록과 한 바이트도 다르지 않다 ·
-//                    옛 판에 없던 부품이면 `.prev` 가 없다 · 동봉 node 로 통신 없이 뜬다(자체 확인 · 판 출력 — 모델 호출 0) ·
-//                    연습 실행이므로 바로가기는 "만들지 않았음"으로 기록돼 있다 · 설치기가 Doctor 의 집을 만들지 않았다
 //
 // 안전 규칙(verify/e2e.mjs 와 같다): 저장소 밖에 쓰는 곳은 C:\IRIS-upg 하나뿐이며 finally 에서 지운다.
 // 진짜 C:\IRIS·바탕화면·HKCU\Environment·사용자 프로필은 건드리지 않는다(IRIS_INSTALLER_NO_USER_ENV=1 +
@@ -66,7 +59,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import { extractZip } from '../lib/zip.mjs';
 import { driveInstall, getJson } from './offline.mjs';
-import { doctorBundleProblems, doctorPartRequired, DOCTOR_PART_ID, DOCTOR_FIRST_PACKAGE_VERSION } from './doctor-bundle.mjs';
 import {
   PACKAGE_DIR, NO_BROWSER_ENV, stagingDir, buildPlan, writePlan, applierCommand, shimBootstrapNoBrowser, startedCmdPid, applierStateDir,
   judgeHandoff, describeHandoffMoment, judgeApplierLog, judgeAfterInstaller, judgeKeepFilesLocked,
@@ -307,19 +299,6 @@ async function judgeManualCodexThreads(openai, relay) {
       th.rollout === p.rollout && fs.readFileSync(p.rollout).equals(p.before));
   }
 }
-async function judgeOldCodexThread(planted) {
-  const mod = findFile(path.join(SOUL_ROOT, '_agent', 'shared', 'tools', 'face'), 'codexcompat.mjs');
-  check('③ⓚ 새 판의 IRIS 창에 옛 코덱스 대화 재개 호환 모듈이 있다', !!mod, mod ?? '(없음 — IRIS 창 2.98 미만)');
-  if (!mod) return;
-  const cc = await import(pathToFileURL(mod).href);
-  const cur = cc.currentProvider(CODEX_HOME_UPG);
-  check('③ⓚ 업데이트 뒤 코덱스 연결 = 이 PC 중계기', cc.isLocalRelay(cur.baseUrl), `${cur.id} ${cur.baseUrl}`);
-  const r = cc.alignThreadProvider({ codexHome: CODEX_HOME_UPG, threadId: OLD_THREAD_ID });
-  const th = cc.threadProvider(CODEX_HOME_UPG, OLD_THREAD_ID);
-  check('③ⓚ 업데이트 전 대화(openai)가 재개 직전 지금 연결 이름으로 맞춰진다', (r.action === 'aligned' || r.action === 'none') && th.provider === cur.id && th.fileProvider === cur.id, `${r.action} ${r.from ?? ''}→${r.to ?? ''} db=${th.provider} file=${th.fileProvider}`);
-  const after = fs.readFileSync(planted.rollout, 'utf8');
-  check('③ⓚ 대화 내용(둘째 줄부터)은 그대로, 원본 백업이 있다', after.slice(after.indexOf('\n') + 1) === planted.rest && (r.action === 'none' || (r.backup && fs.existsSync(r.backup))), r.backup ?? '');
-}
 
 function dirNonEmpty(p) {
   try { return fs.statSync(p).isDirectory() && fs.readdirSync(p).length > 0; } catch { return false; }
@@ -403,12 +382,6 @@ function snapshotModules() {
   return out;
 }
 
-function psParses(file) {
-  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-    `$t=$null;$e=$null;[System.Management.Automation.Language.Parser]::ParseFile('${file.replace(/'/g, "''")}',[ref]$t,[ref]$e)|Out-Null; if($e.Count){$e|%{$_.Message};exit 1}else{exit 0}`],
-  { encoding: 'utf8', windowsHide: true, timeout: 30000 });
-  return { ok: r.status === 0, detail: (r.stdout || r.stderr || '').trim().slice(0, 200) };
-}
 function nodeChecks(file) {
   const r = spawnSync(process.execPath, ['--check', file], { encoding: 'utf8', windowsHide: true, timeout: 30000 });
   return { ok: r.status === 0, detail: (r.stderr || '').trim().slice(0, 200) };
@@ -594,6 +567,7 @@ async function main() {
   if (!nextVersion) throw new Error(`cannot read a version from ${nextZip}`);
   const prevZip = findPrevZip(nextVersion);
   const prevVersion = versionOfZip(prevZip);
+  if(cmpVer(prevVersion,'2.0.31')<0)throw new Error('오프라인 검사를 지원하는 이전 설치본이 필요합니다.');
   log(`prev ${prevVersion}  ${prevZip}`);
   log(`next ${nextVersion}  ${nextZip}`);
   if (cmpVer(prevVersion, nextVersion) >= 0) throw new Error('--from must be an older version than the new zip');
@@ -621,19 +595,8 @@ async function main() {
     const progress = await driveInstall(server.url);
     await server.stop(); server = null;
     log(`① done in ${Math.round((Date.now() - t1) / 1000)}s`);
-    // 2.0.30 이하 zip 의 검사 12·13 은 IRIS_INSTALLER_OFFLINE 을 모르고 127.0.0.1:3456 을 두드린다 -- 이 PC 처럼 진짜
-    // 중계기가 살아 있으면 ① 이 그 검사에서만 실패한다(옛 판 코드, 새 판과 무관). 그 경우만 ① 을 통과로 보고 적어 둔다.
-    // 2.0.31 부터는 검사가 오프라인이면 두드리지 않으므로 이 너그러움은 저절로 쓰이지 않게 된다.
     let firstOk = progress?.percent === 100 && !progress?.error;
     let firstNote = progress?.error ? JSON.stringify(progress.error).slice(0, 300) : '';
-    if (!firstOk && cmpVer(prevVersion, '2.0.31') < 0 && progress?.error?.id === 'checks') {
-      let failedIds = [];
-      try { failedIds = (JSON.parse(progress.error.detail)?.fail ?? []).map((f) => f.id); } catch { /* not json */ }
-      if (failedIds.length && failedIds.every((id) => id === 'relay' || id === 'relayCodex')) {
-        firstOk = true;
-        firstNote = `옛 판 검사 ${failedIds.join('·')} 만 실패(살아 있는 3456 을 두드린 옛 코드) -- 통과로 봄`;
-      }
-    }
     check(`① ${prevVersion} 오프라인 설치 완료`, firstOk, firstNote);
     const receiptBefore = readJson(receiptFile());
     const handoffBefore = fs.existsSync(handoffFile()) ? readJson(handoffFile()) : null;
@@ -646,6 +609,8 @@ async function main() {
     // 연결 이름 'openai'(설치 패키지 2.0.49 이전의 코덱스 기본)로 만든 대화 기록 + 목록 DB 한 줄. 모델 호출 0.
     const oldThread = plantOldCodexThread();
     const relayThread = plantOldCodexThread('01a00000-2049-7000-8000-0000000c0de1', 'iris');
+    const priorRetired=[...['teamclaude','teamclaude-dash','iris-auth','iris-doctor'].map(n=>path.join('_agent','shared','tools',n)),
+      '소환하기.cmd','대시보드.cmd'].filter(file=>fs.existsSync(path.join(SOUL_ROOT,file)));
     // ③ⓛ 기준점(2.0.64, 2026-11-13 "IRIS Cowork = 선택, 설치 패키지에서 뺀다"): 옛 판이 깔아 둔(또는 사용자가 설정에서 깐) 선택 모듈은
     // 새 판이 잠금표에 싣지 않아도 그대로여야 한다 — 로그인·열쇠(state)를 흉내 낸 파일을 심고, 모듈 폴더 전체의 지문을 떠 둔다.
     // 빈손 통과를 막는 두 장치: ⓐ 옛 판 잠금표가 모듈을 동봉했다면 그 모듈이 실제로 깔려 있어야 하고(안 깔렸으면 지킬 것이 없어 ③ⓛ이
@@ -763,8 +728,8 @@ async function main() {
       modProblems.length ? modProblems.join(' / ') : modNames.map((n) => `${n}(파일 ${Object.keys(modulesPlanted[n]).length}개${bundledMods.has(n) ? ', 새 판이 동봉' : ''}${n === GATE_MODULE ? ', 시험 모듈' : ''})`).join(', '));
 
     // ③ⓔ 실행 파일 문법 -- 옛 판이 남긴 파일과 새 파일이 섞여도 "켜지는가"
-    const manual=nextLock?.package?.gateMode==='official';
-    if(manual){
+    if(nextLock?.package?.gateMode!=='official')throw new Error('공식 로그인 설정이 없습니다.');
+    {
       const base=path.join(SOUL_ROOT,'_agent');
       const gate=path.join(base,'setup','iris-gate-mode.json');
       check('③ⓔ 사용자가 직접 계정을 선택한다',fs.existsSync(gate)&&readJson(gate).mode==='official');
@@ -777,24 +742,24 @@ async function main() {
       });
       const startup=path.join(dir,'relay-autostart.vbs');
       check('③ⓔ 프로그램을 실행하거나 윈도우에 로그인해도 기존 중계기를 켜지 않는다',safe&&(!fs.existsSync(startup)||/WScript[.]Quit 0/.test(fs.readFileSync(startup,'utf8'))));
-      check('③ⓔ 새 설치기에 자동전환 부품과 1년짜리 로그인 도구가 없다',['teamclaude','manage','dash','iris-auth'].every(k=>!nextLock.parts[k]));
-    }else{
-      const manage = path.join(SOUL_ROOT, '_agent', 'shared', 'tools', 'teamclaude', 'teamclaude-manage.ps1');
-      const ps = fs.existsSync(manage) ? psParses(manage) : { ok: false, detail: '파일 없음' };
-      check('③ⓔ teamclaude-manage.ps1 이 있고 PowerShell 로 파싱된다', ps.ok, ps.detail);
+      check('③ⓔ 자동 연결, 닥터, 장기 로그인 부품이 없다',['teamclaude','manage','dash','iris-auth','iris-doctor'].every(k=>!nextLock.parts[k]));
+      const retired=['teamclaude','teamclaude-dash','iris-auth','iris-doctor'];
+      const legacyFiles=['소환하기.cmd','대시보드.cmd'];
+      const active=retired.filter(d=>fs.existsSync(path.join(base,'shared','tools',d)));
+      const shortcuts=legacyFiles.filter(n=>fs.existsSync(path.join(SOUL_ROOT,n)));
+      check('③ⓔ 기존 프로그램과 실행기가 사용 경로에 없다',!active.length&&!shortcuts.length,[...active,...shortcuts].join(', '));
+      const history=path.join(base,'setup','history');
+      const savedDirs=fs.existsSync(history)?fs.readdirSync(history).filter(d=>d.startsWith('retired-')):[];
+      const missingOld=priorRetired.filter(rel=>!savedDirs.some(d=>fs.existsSync(path.join(history,d,path.basename(rel)))));
+      check('③ⓔ 이전 프로그램의 보관 위치를 확인했다',missingOld.length===0,missingOld.join(', ')||String(priorRetired.length));
+      check('③ⓔ 기존 계정 확인 훅을 부르지 않는다',!fs.readFileSync(path.join(base,'claude','settings.json'),'utf8').includes('iris-auth'));
+      const config=fs.readFileSync(path.join(base,'codex','config.toml'),'utf8');
+      check('③ⓔ 예전 계정 연결을 사용하지 않는다', !/127[.]0[.]0[.]1:3456|model_provider\s*=\s*"iris"/.test(config));
     }
     const entries = [
       ['face', path.join(SOUL_ROOT, '_agent', 'shared', 'tools', 'face', 'launch.mjs')],
-      ...(manual?['official-mode','official-cli','official-tool','official-gate','official-runtime','official-records','official-sessions'].map(k=>[k,path.join(SOUL_ROOT,'_agent','shared','tools','face','daemon',k+'.mjs')]):[
-        ['dash', path.join(SOUL_ROOT, '_agent', 'shared', 'tools', 'teamclaude-dash', 'server.mjs')],
-        ['teamclaude', path.join(SOUL_ROOT, '_agent', 'shared', 'tools', 'teamclaude', 'node_modules', '@karpeleslab', 'teamclaude', 'src', 'index.js')],
-      ]),
+      ...['official-mode','official-cli','official-tool','official-gate','official-runtime','official-records','official-sessions'].map(k=>[k,path.join(SOUL_ROOT,'_agent','shared','tools','face','daemon',k+'.mjs')]),
       ['updater', path.join(SOUL_ROOT, '_agent', 'shared', 'tools', 'updater', 'apply.mjs')],
-      // IRIS Doctor(2.0.66): 실행 입구와 검진 일꾼(따로 뜨는 자식). 새 판 잠금표에 그 부품이 있을 때만(옛 판끼리의 쌍을 다시 잴 때는 없다).
-      ...(nextLock?.parts?.['iris-doctor'] ? [
-        ['iris-doctor', path.join(SOUL_ROOT, '_agent', 'shared', 'tools', 'iris-doctor', 'iris-doctor.mjs')],
-        ['iris-doctor worker', path.join(SOUL_ROOT, '_agent', 'shared', 'tools', 'iris-doctor', 'lib', 'worker.mjs')],
-      ] : []),
     ];
     for (const [name, file] of entries) {
       const r = fs.existsSync(file) ? nodeChecks(file) : { ok: false, detail: '파일 없음' };
@@ -822,73 +787,9 @@ async function main() {
         new RegExp(`\\[mcp_servers\\.${n}\\][^\\[]*args = \\[[^\\]]*"shim", "--id", "codex\\.global\\.${n}"`).test(toml));
       check('③ⓔ 코덱스 config.toml 의 문서 MCP·플레이라이트도 안내원 항목이다', codexRelayed.length === 3, codexRelayed.join(', ') || '(없음)');
     }
-    const dashLib = path.join(SOUL_ROOT, '_agent', 'shared', 'tools', 'teamclaude-dash', 'lib.mjs');
-    if (fs.existsSync(path.join(ZIP_NEXT, 'installer'))) {
-      // 새 판 zip 의 dash 부품에 lib.mjs 가 들어 있으면 설치 뒤에도 있어야 한다(2.0.31 대시보드 묶음 검사).
-      const hasLibInZip = fs.readFileSync(path.join(ZIP_NEXT, 'lock.json'), 'utf8').includes('"dash"');
-      if (hasLibInZip && cmpVer(nextVersion, '2.0.31') >= 0) check('③ⓔ 대시보드 lib.mjs 가 놓였다', fs.existsSync(dashLib));
-    }
-
-    // ③ⓜ IRIS Doctor(2.0.66) ----------------------------------------------------
-    // 새 판이 이 부품이 처음 실린 판(doctor-bundle.mjs DOCTOR_FIRST_PACKAGE_VERSION) 이상이면 잠금표에 부품이 **반드시** 있어야 한다
-    // — 없으면 실패다(전에는 "잠금표에 없으면 통째로 건너뜀"이라, 나중 판에서 그 줄이 빠져도 이 항목이 조용히 사라졌다).
-    // 그보다 옛 판끼리의 쌍을 다시 잴 때만 건너뛴다. 판 = 새 판 잠금표의 package.version(없으면 zip 이름의 판).
-    const doctorPackageVersion = nextLock?.package?.version ?? nextVersion;
-    if (doctorPartRequired(doctorPackageVersion)) {
-      check(`③ⓜ 새 판(${doctorPackageVersion})의 잠금표에 ${DOCTOR_PART_ID} 부품이 있다(${DOCTOR_FIRST_PACKAGE_VERSION} 부터 반드시)`, !!nextLock?.parts?.[DOCTOR_PART_ID],
-        nextLock?.parts?.[DOCTOR_PART_ID] ? String(nextLock.parts[DOCTOR_PART_ID].dest) : '잠금표에 그 부품이 없다');
-    }
-    if (nextLock?.parts?.['iris-doctor']) {
-      const doctorDir = path.join(SOUL_ROOT, ...String(nextLock.parts['iris-doctor'].dest).split('/'));
-      const doctorEntry = path.join(doctorDir, 'iris-doctor.mjs');
-      const bundledNode = path.join(SOUL_ROOT, '_agent', 'shared', 'tools', 'node', 'node.exe');
-      // ① 제자리 + 지문: 풀기 단계가 놓은 폴더가 지문 목록과 한 바이트도 다르지 않다(목록 밖 파일 · 링크 · 시험 파일 0, 시작 파일 ASCII + CRLF).
-      //    Doctor 는 시작할 때마다 같은 대조를 하고, 다르면 그 실행에서 치료를 시작하지 않는다 — 업데이트가 그런 Doctor 를 남기면 안 된다.
-      const bundleProblems = doctorBundleProblems(doctorDir);
-      check('③ⓜ IRIS Doctor 부품이 제자리에 있고 지문 목록과 같다', bundleProblems.length === 0, bundleProblems.length ? bundleProblems.slice(0, 5).join(' / ') : path.relative(SOUL_ROOT, doctorDir));
-      for (const ps1 of ['lib\\start-check.ps1', 'lib\\treat\\job-keeper.ps1']) {
-        const f = path.join(doctorDir, ps1);
-        const r = fs.existsSync(f) ? psParses(f) : { ok: false, detail: '파일 없음' };
-        check(`③ⓔ iris-doctor ${ps1} 이 PowerShell 로 파싱된다`, r.ok, r.detail);
-      }
-      // ② 옛 판에 없던 부품이면 옮겨 둘 옛 사본이 없다 — `.prev` 가 생겼다면 처음 놓는 부품을 두 번 놓았거나 남의 폴더를 옮긴 것이다.
-      //    (옛 판에도 있었고 판이 바뀐 때에는 `.prev` 가 정상이므로 그때는 재지 않는다.)
-      if (!prevLock?.parts?.['iris-doctor']) {
-        const strayPrev = fs.readdirSync(path.dirname(doctorDir)).filter((n) => /^iris-doctor\.prev/i.test(n));
-        check('③ⓜ 처음 놓인 Doctor 부품 옆에 .prev 가 없다', strayPrev.length === 0, strayPrev.join(', '));
-      }
-      // ③ 통신 없이 뜬다 — 동봉 node 로 **두 명령만** 부른다:
-      //      selftest   시작 파일이 "이 node 로 Doctor 가 뜨는가"를 볼 때 부르는 것: node 판을 보고 프로그램 파일을 전부 불러와 본다(통신 0 · 쓰기 0)
-      //      --version  판을 찍고 끝난다(통신 0 · 쓰기 0)
-      //    다른 명령은 부르지 않는다. 까닭: probe · login · 치료 = 중계기를 거치지 않는 실제 호출(모델 · 로그인) /
-      //    diagnose · checkup = 통신 없이 돌려도 이 PC 의 3456 · 3458 을 두드려 본다(게이트는 살아 있는 중계기 · 창에 닿지 않는다) /
-      //    link summary · link auto = Doctor 의 집(_agent\doctor)을 만든다(게이트는 연습 루트에 그 집을 만들지 않는다 — 아래 ⑤).
-      //    환경은 윈도우 기본 변수만 넘긴다(이 개발 PC 의 IRIS_ROOT · 설정 폴더 · 열쇠가 섞이지 않게).
-      const sys = process.env.SystemRoot || 'C:\\Windows';
-      const doctorEnv = { SystemRoot: sys, windir: sys, ComSpec: path.join(sys, 'System32', 'cmd.exe'), PATHEXT: '.COM;.EXE;.BAT;.CMD', PATH: `${path.join(sys, 'System32')};${sys}`, TEMP: os.tmpdir(), TMP: os.tmpdir(), USERPROFILE: STATE_DIR, LOCALAPPDATA: STATE_DIR, APPDATA: STATE_DIR };
-      const runDoctor = (...a) => (fs.existsSync(doctorEntry) && fs.existsSync(bundledNode)
-        ? spawnSync(bundledNode, [doctorEntry, ...a], { encoding: 'utf8', env: doctorEnv, cwd: os.tmpdir(), windowsHide: true, timeout: 60000 }) : null);
-      const self = runDoctor('selftest');
-      check('③ⓜ IRIS Doctor 가 동봉 node 로 뜬다(자체 확인 — 통신 0)', !!self && self.status === 0 && /IRIS-DOCTOR-SELFTEST-OK/.test(String(self.stdout)),
-        self ? `exit ${self.status} ${String(self.stdout).trim().slice(0, 80)}` : '실행 입구나 동봉 node 가 없다');
-      const ver = runDoctor('--version');
-      let wantVersion = null;
-      try { wantVersion = readJson(path.join(doctorDir, 'manifest.json')).version; } catch { /* ①에서 이미 실패 */ }
-      check('③ⓜ IRIS Doctor 가 말하는 판 = 지문 목록의 판', !!ver && ver.status === 0 && String(ver.stdout).trim() === `iris-doctor ${wantVersion}`, ver ? String(ver.stdout).trim().slice(0, 60) : '(실행 못 함)');
-      // ④ 바로가기: 게이트는 연습 실행(IRIS_INSTALLER_NO_USER_ENV=1)이라 바탕화면 · 시작 메뉴에 만들지 않는다 — 그 사실이 영수증에 적혀 있어야 한다.
-      //    (실행기 단계가 이 부품 때문에 다시 돌았다는 뜻이기도 하다 — 실제 PC 에서는 이때 바로가기가 생긴다.)
-      const doctorShortcut = receiptAfter?.setup?.relay?.recorded?.doctorShortcut ?? null;
-      check('③ⓜ 연습 실행이라 「IRIS Doctor」 바로가기는 "만들지 않았음"으로 기록돼 있다', doctorShortcut?.status === 'skipped' && !doctorShortcut?.desktop && !doctorShortcut?.startMenu,
-        doctorShortcut ? JSON.stringify(doctorShortcut).slice(0, 160) : '실행기 단계의 기록에 doctorShortcut 이 없다(실행기 단계가 다시 돌지 않았다)');
-      // ⑤ 설치기는 Doctor 의 집에 쓰지 않는다 · 연습 실행에서는 손 없는 계정 준비(link auto)도 부르지 않는다.
-      check('③ⓜ 업데이트가 Doctor 의 집(_agent\\doctor)을 만들지 않았다', !fs.existsSync(path.join(SOUL_ROOT, '_agent', 'doctor')));
-      let serverLog = serverOut;
-      try { serverLog += fs.readFileSync(path.join(STATE_DIR, 'IRIS-Installer', 'server.log'), 'utf8'); } catch { /* 콘솔 출력만으로 본다 */ }
-      const unused=manual?/doctor prepare \(update\): not called \(official-login\)/:/doctor prepare \(update\): not called \((rehearsal|offline)\)/;
-      check('③ⓜ 연습 실행에서는 Doctor 계정 준비를 부르지 않았다고 기록했다', unused.test(serverLog),
-        (serverLog.match(/doctor prepare[^\r\n]*/) ?? ['기록 줄이 없다'])[0].slice(0, 120));
-    }
-
+    check('③ⓜ 업데이트가 닥터를 시작하거나 계정과 바로가기를 만들지 않는다',
+      !receiptAfter?.setup?.relay?.recorded?.doctorShortcut && !fs.existsSync(path.join(SOUL_ROOT,'_agent','doctor')) &&
+      !/doctor prepare/i.test(serverOut));
     // ③ⓕ 인수 문서 ------------------------------------------------------------
     const handoffAfter = fs.existsSync(handoffFile()) ? readJson(handoffFile()) : null;
     // 업데이트는 인수 문서를 나쁘게 만들면 안 된다(같거나 더 좋아야 한다 -- ① 이 옛 판 검사 잡음으로 setup-incomplete 였다면
@@ -914,9 +815,7 @@ async function main() {
     check('③ⓖ 사용자 자료 표식 파일이 그대로다', fs.existsSync(MARKER) && fs.readFileSync(MARKER, 'utf8') === markerBefore);
 
     // ③ⓚ 업데이트 전 대화가 업데이트 뒤에도 재개된다(2.0.54) ---------------------------------
-    // 수동 연결은 원본을 보존한다. 기존 자동 연결을 시험할 때만 옛 호환 절차를 사용한다.
-    if (manual) await judgeManualCodexThreads(oldThread, relayThread);
-    else await judgeOldCodexThread(oldThread);
+    await judgeManualCodexThreads(oldThread,relayThread);
 
     // 결과 -----------------------------------------------------------------------
     const failed = results.filter((r) => !r.ok);

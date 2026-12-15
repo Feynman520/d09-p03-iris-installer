@@ -5,13 +5,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {setImmediate as tick} from 'node:timers/promises';
-import {installedMode,modeFile,usesOfficial,prepareMode,officialLoginStep,verifyOfficialLogins,cancelOfficialLogins} from '../installer/lib/official-gate.mjs';
-import {startLogin,loginStatus,startRelay} from '../installer/lib/online.mjs';
+import {installedMode,modeFile,prepareMode,officialLoginStep,verifyOfficialLogins,cancelOfficialLogins} from '../installer/lib/official-gate.mjs';
+import {startLogin,loginStatus,verifyLogins} from '../installer/lib/online.mjs';
 import {runEnv,partsToUnpack} from '../installer/setup/unpack.mjs';
 import {runSetup} from '../installer/setup/engine.mjs';
 import {checkRelayRoute,checkRelayCodex} from '../installer/setup/checks.mjs';
-import {claudeLongKeyBlock,buildHandoff} from '../installer/setup/handoff.mjs';
-import {shimsDir,agentShim,writeShims,relayAutostartVbs} from '../installer/lib/shims.mjs';
+import {buildHandoff} from '../installer/setup/handoff.mjs';
+import {shimsDir,agentShim,writeShims} from '../installer/lib/shims.mjs';
 const lock=JSON.parse(fs.readFileSync(new URL('../lock.json',import.meta.url),'utf8'));
 function fixture(t) {
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'iris-setup-gate-'));
@@ -51,7 +51,6 @@ test('새 설치와 반복 설치에는 중계기, 자동 시작 등록, 1년짜
   for(const name of ['official-cli','official-gate','official-sessions','official-runtime','official-mode','official-records','official-tool'])put(path.join(tools,'face','daemon',name+'.mjs'));
   for(const name of ['claude','codex'])put(path.join(tools,name,name+'.cmd'));
   assert.equal(installedMode(root),null);
-  assert.equal(usesOfficial(ctx),true);
   const first=await runEnv(ctx);
   assert.equal(installedMode(root),'official');
   assert.equal(first.recorded.gateMode.created,true);
@@ -61,7 +60,7 @@ test('새 설치와 반복 설치에는 중계기, 자동 시작 등록, 1년짜
   assert.deepEqual(ctx.changed.sort(),['CLAUDE_CONFIG_DIR','CODEX_HOME']);
   for(const agent of ['claude','codex']){
     const shim=fs.readFileSync(path.join(shimsDir(root),agent+'.cmd'),'utf8');
-    assert.equal(shim,agentShim(agent,{official:true}));
+    assert.equal(shim,agentShim(agent));
     assert.doesNotMatch(shim,/3456|relay-ensure|teamclaude\.json/);
     if(agent==='codex')assert.match(shim,/model_provider=openai -c forced_login_method=chatgpt/);
     assert.doesNotMatch(shim,/[^\x00-\x7f]|[^\r]\n/);
@@ -70,10 +69,9 @@ test('새 설치와 반복 설치에는 중계기, 자동 시작 등록, 1년짜
   const no=()=>{throw Error('기존 중계기를 조회했습니다.');};
   assert.equal((await checkRelayRoute(ctx,{fetchFn:no})).status,'pass');
   assert.equal((await checkRelayCodex(ctx,{fetchFn:no})).status,'pass');
-  assert.equal(claudeLongKeyBlock(ctx.receipt,['claude']).state,'not-needed');
   const repeat=await runEnv(ctx);
   assert.equal(repeat.recorded.gateMode.created,false);
-  put(path.join(shimsDir(root),'codex.cmd'),agentShim('codex'));
+  put(path.join(shimsDir(root),'codex.cmd'),'@echo off\r\nexit /b 1\r\n');
   assert.equal((await checkRelayCodex(ctx)).status,'fail');
 });
 test('새 설치에는 이전 중계기를 풀지 않고 기존 자동 시작 파일은 사본을 보관한 뒤 중지한다',async t=>{
@@ -83,8 +81,16 @@ test('새 설치에는 이전 중계기를 풀지 않고 기존 자동 시작 �
   for(const id of ['codex','face','mcp-relay'])assert.equal(parts.includes(id),true);
   const {dir}=writeShims(ctx.root,['claude','codex']);
   const vbs=path.join(dir,'relay-autostart.vbs');
+  const before = [
+    "' IRIS: start the TeamClaude relay at logon without a console window (HKCU Run key points here).",
+    'Set sh = CreateObject("WScript.Shell")',
+    'Set fso = CreateObject("Scripting.FileSystemObject")',
+    'dir = fso.GetParentFolderName(WScript.ScriptFullName)',
+    'sh.Run """" & dir & "\\relay-ensure.cmd""", 0, False', ''
+  ].join('\r\n');
+  put(vbs,before);
   await runEnv(ctx);
-  assert.equal(fs.readFileSync(vbs+'.before-gate','utf8'),relayAutostartVbs());
+  assert.equal(fs.readFileSync(vbs+'.before-gate','utf8'),before);
   assert.doesNotMatch(fs.readFileSync(vbs,'utf8'),/sh.Run|relay-ensure/);
   assert.equal(writeShims(ctx.root,['codex'],{official:true}).changed.length,0);
   put(vbs,'custom');
@@ -97,7 +103,7 @@ test('기존 설정이 손상되면 보존하고 멈춘다. 기존 사용자의 
   assert.equal(fs.readFileSync(file,'utf8'),'not-json');
   assert.deepEqual(ctx.changed,[]);
   put(file,JSON.stringify({version:1,mode:'legacy'}));
-  assert.equal(usesOfficial(ctx),false);assert.equal(prepareMode(ctx),false);
+  assert.throws(()=>prepareMode(ctx),/보존/);
   assert.equal(installedMode(ctx.root),'legacy');
 });
 test('기존 방식을 유지하겠다고 정한 PC는 부품을 바꾸기 전에 업데이트를 멈춘다',async t=>{
@@ -149,6 +155,6 @@ test('공식 실행 파일이 없을 때 옛 계정 파일이나 중계기로 �
   const args={root,provider:'chatgpt',resolveConfigPathFn:no,cliLoginStatusFn:no,relayImportFn:no,ensureProxyFn:no,countAccountsFn:no,providers:['chatgpt']};
   assert.equal((await startLogin(args)).reason,'cli-missing');
   assert.equal((await loginStatus(args)).reason,'cli-missing');
-  assert.equal((await startRelay(args)).ok,false);
+  assert.equal((await verifyLogins(args)).ok,false);
   assert.equal(attempts,0);
 });

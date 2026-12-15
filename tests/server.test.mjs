@@ -63,7 +63,7 @@ const okOnline = () => ({
   installDocumentSkills: async () => ({ ok: true, state: 'done', commit: 'deadbee' }),
   startLogin: async () => ({ ok: true, state: 'waiting', cli: 'pending', relay: 'pending' }),
   loginStatus: async () => ({ state: 'done', cli: 'done', relay: 'done', reason: null }),
-  startRelay: async () => ({ ok: true, state: 'done', accounts: 1 }),
+  verifyLogins: async () => ({ ok: true, state: 'done', accounts: 1 }),
 });
 
 let seq = 0;
@@ -212,7 +212,7 @@ test('happy path: precheck → locate → choice → structure → summary → s
       installDocumentSkills: async (a) => { onlineCalls.push(['installDocumentSkills', a]); return { ok: true, state: 'done', commit: 'deadbee' }; },
       startLogin: async (a) => { onlineCalls.push(['startLogin', a]); return { ok: true, state: 'waiting' }; },
       loginStatus: async (a) => { onlineCalls.push(['loginStatus', a]); return { state: 'done', cli: 'done', relay: 'done' }; },
-      startRelay: async (a) => { onlineCalls.push(['startRelay', a]); return { ok: true, state: 'done', accounts: 2 }; },
+      verifyLogins: async (a) => { onlineCalls.push(['verifyLogins', a]); return { ok: true, state: 'done', accounts: 2 }; },
     },
   });
   const { url, soulRoot } = s;
@@ -294,7 +294,7 @@ test('happy path: precheck → locate → choice → structure → summary → s
     await post(url, '/api/online/start');
     // 인터넷 확인 → Claude 내려받기 가 끝나면 로그인 국면으로 넘어간다. 폴링이
     // 곧바로 로그인까지 done 으로 만들 수 있으므로 두 국면을 함께 기다린다.
-    await waitForOnline(url, (b) => b.stage === 'login' || b.stage === 'relay', 'the login phase');
+    await waitForOnline(url, (b) => b.stage === 'login' || b.stage === 'verify', 'the login phase');
     const afterNet = await getJson(url, '/api/online/status');
     assert.equal(afterNet.net.ok, true);
     assert.equal(afterNet.claude.state, 'done');
@@ -308,13 +308,13 @@ test('happy path: precheck → locate → choice → structure → summary → s
     assert.equal(logins.logins.claude.state, 'done');
     assert.equal(logins.logins.chatgpt.state, 'done');
 
-    const relay = await (await post(url, '/api/online/relay')).json();
+    const relay = await (await post(url, '/api/online/verify')).json();
     assert.deepEqual(relay, { ok: true, accounts: 2 });
 
     // ⑧ 완료
     assert.equal((await getJson(url, '/api/state')).step, 'done');
     assert.equal(readReceipt(soulRoot).steps.online, 'done');
-    assert.ok(onlineCalls.some(([n]) => n === 'startRelay'));
+    assert.ok(onlineCalls.some(([n]) => n === 'verifyLogins'));
 
     // 완료 보고 -- 엔진이 아직 파일을 쓰지 않았으므로 내용은 null 이지만
     // 라우트는 대기 기능 목록을 돌려준다.
@@ -473,7 +473,7 @@ test('순서 가드: foreign 판정 뒤에는 online/start·login·relay·open-f
       installDocumentSkills: async () => { touched.push('installDocumentSkills'); return { ok: true, state: 'done' }; },
       startLogin: async () => { touched.push('startLogin'); return { ok: true, state: 'waiting' }; },
       loginStatus: async () => ({ state: 'waiting' }),
-      startRelay: async () => { touched.push('startRelay'); return { ok: true, state: 'done', accounts: 1 }; },
+      verifyLogins: async () => { touched.push('verifyLogins'); return { ok: true, state: 'done', accounts: 1 }; },
     },
     openFaceFn: async () => { touched.push('openFace'); return { ok: true, pid: 1 }; },
   });
@@ -485,7 +485,7 @@ test('순서 가드: foreign 판정 뒤에는 online/start·login·relay·open-f
       ['/api/online/start', {}],
       ['/api/online/login', { provider: 'claude' }],
       ['/api/online/login/retry', { provider: 'claude' }],
-      ['/api/online/relay', {}],
+      ['/api/online/verify', {}],
       ['/api/open-face', {}],
     ];
     for (const [p, body] of calls) {
@@ -859,7 +859,7 @@ test('online: 알 수 없는 구독은 거절, 소울 없이 중계기 시작은
   }
   const noSoul = await start({ soulName: 'CON', soulRoot: null });
   try {
-    assert.equal((await post(noSoul.url, '/api/online/relay')).status, 409);
+    assert.equal((await post(noSoul.url, '/api/online/verify')).status, 409);
   } finally {
     await noSoul.close();
   }
@@ -1012,7 +1012,7 @@ test('GET /api/state 는 계약이 약속한 칸을 전부 들고 있다', async
     assert.equal(st.name, 'iris-installer');
     assert.equal(st.packageVersion, '2.0.0');
     assert.deepEqual(st.setup.stages.map((x) => x.id), SETUP_STAGE_IDS);
-    assert.deepEqual(Object.keys(st.online).sort(), ['claude', 'documentSkills', 'logins', 'net', 'relay', 'stage']);
+    assert.deepEqual(Object.keys(st.online).sort(), ['claude', 'documentSkills', 'logins', 'net', 'stage','verification']);
     assert.equal(st.soul.mode, 'empty');
     assert.equal(st.soul.root, s.soulRoot);
   } finally {
@@ -1022,17 +1022,17 @@ test('GET /api/state 는 계약이 약속한 칸을 전부 들고 있다', async
 
 // 설계-v2 7절: 화면 문구에 중계기의 제품 이름을 쓰지 않는다. 서버가 message 로
 // 내보내는 한국어 문장은 화면에 그대로 나가므로 여기서 지킨다.
-test('online: 중계기 실패는 원인 문장·원문을 상태에 싣고, /api/online/relay 를 다시 부르면 이어간다', async () => {
+test('online: 로그인 확인 실패는 원인 문장·원문을 상태에 싣고, /api/online/verify 를 다시 부르면 이어간다', async () => {
   // 2026-09-17 실제 사용자 실측(2.0.5): 로그인은 done 인데 계정 연결 확인이 ✗ "아직 연결되지 않았습니다"뿐이라
   // 누를 단추도, 까닭도 없었다.
   let relayCalls = 0;
   const s = await atSetupStep({
     onlineRunner: {
       ...okOnline(),
-      startRelay: async () => {
+      verifyLogins: async () => {
         relayCalls += 1;
         if (relayCalls === 1) {
-          return { ok: false, state: 'failed', code: 'E-RELAY', message: '중계기를 시작하지 못했습니다 — 포트 3456 에서 중계기가 답하지 않습니다.', detail: { port: 3456, manageExit: 1 } };
+          return {ok:false,state:'failed',code:'E-LOGIN',message:'공식 로그인을 확인해 주세요.',detail:{signIn:false}};
         }
         return { ok: true, state: 'done', accounts: 1 };
       },
@@ -1042,22 +1042,22 @@ test('online: 중계기 실패는 원인 문장·원문을 상태에 싣고, /ap
     await post(s.url, '/api/setup/start');
     await waitForProgress(s.url, (b) => b.percent === 100, '100%');
     await post(s.url, '/api/online/start');
-    await waitForOnline(s.url, (b) => b.stage === 'login' || b.stage === 'relay', 'login phase');
+    await waitForOnline(s.url, (b) => b.stage === 'login' || b.stage === 'verify', 'login phase');
     await post(s.url, '/api/online/login', { provider: 'claude' });
     await waitForOnline(s.url, (b) => b.logins.claude?.state === 'done', 'login done');
 
-    const first = await (await post(s.url, '/api/online/relay')).json();
+    const first = await (await post(s.url, '/api/online/verify')).json();
     assert.equal(first.ok, false);
     const st = await getJson(s.url, '/api/online/status');
-    assert.equal(st.relay.state, 'failed');
-    assert.match(st.relay.message, /포트 3456/, '원인 문장이 화면으로 간다');
-    assert.match(String(st.relay.detail), /manageExit/, '원문도 간다');
+    assert.equal(st.verification.state, 'failed');
+    assert.match(st.verification.message,/공식 로그인/);
+    assert.match(String(st.verification.detail),/signIn/);
     assert.ok(Number.isFinite(st.now) && Number.isFinite(st.stageAt), '경과 시간용 시각이 있다');
     assert.equal((await getJson(s.url, '/api/state')).step, 'online', '실패해도 online 카드에 머문다');
 
-    const second = await (await post(s.url, '/api/online/relay')).json();
+    const second = await (await post(s.url, '/api/online/verify')).json();
     assert.equal(second.ok, true);
-    assert.equal((await getJson(s.url, '/api/online/status')).relay.state, 'done');
+    assert.equal((await getJson(s.url, '/api/online/status')).verification.state, 'done');
     assert.equal((await getJson(s.url, '/api/state')).step, 'done');
     assert.equal(relayCalls, 2);
   } finally {
@@ -1074,7 +1074,7 @@ test('사용자에게 나가는 message 어디에도 중계기 제품 이름이 
       installDocumentSkills: async () => ({ ok: false, state: 'pending', code: 'E-ONLINE-DOCSKILLS' }),
       startLogin: async () => ({ ok: false, reason: 'page-blocked', message: '로그인 페이지가 열리지 않습니다.' }),
       loginStatus: async () => ({ state: 'failed', reason: 'page-blocked' }),
-      startRelay: async () => ({ ok: false, code: 'E-RELAY', message: '중계기가 응답하지 않습니다.' }),
+      verifyLogins: async () => ({ ok: false, code: 'E-RELAY', message: '중계기가 응답하지 않습니다.' }),
     },
   });
   const seen = [];
@@ -1095,7 +1095,7 @@ test('사용자에게 나가는 message 어디에도 중계기 제품 이름이 
     await collect('/api/setup/progress', null, 'GET');
     await collect('/api/online/start');
     await collect('/api/online/login', { provider: 'claude' });
-    await collect('/api/online/relay');
+    await collect('/api/online/verify');
     await collect('/api/online/status', null, 'GET');
     await collect('/api/state', null, 'GET');
 
@@ -1107,14 +1107,14 @@ test('사용자에게 나가는 message 어디에도 중계기 제품 이름이 
 });
 
 // ---------------------------------------------------------------------------
-// ⑩ 중계기 성공 → 인수 문서 갱신 (T18 `setup/handoff.mjs refreshHandoffAfterOnline`)
+// ⑩ 로그인 확인 → 인수 문서 갱신 (T18 `setup/handoff.mjs refreshHandoffAfterOnline`)
 // ---------------------------------------------------------------------------
 //
 // ⑨ 검사는 로그인 **전에** handoff.json 을 쓰므로 그때는 `login-pending` 이다.
 // 로그인·중계기가 끝나는 이 순간이 `ready` 로 바뀌는 유일한 자리다 —
 // 서버가 그때 갱신을 부르지 않으면 Face 는 다 끝난 영혼을 열고도 첫 인사 대신
 // 「설치 이어하기」 카드를 보여 준다.
-test('중계기가 끝나면 handoff.json 이 ready 로 바뀐다 (Face 가 쓴 칸은 그대로)', async () => {
+test('공식 로그인을 확인하면 handoff.json 이 ready 로 바뀐다 (Face 가 쓴 칸은 그대로)', async () => {
   const s = await start();
   const { url, soulRoot } = s;
   try {
@@ -1153,18 +1153,18 @@ test('중계기가 끝나면 handoff.json 이 ready 로 바뀐다 (Face 가 쓴 
     }, null, 2), 'utf8');
 
     await post(url, '/api/online/start');
-    await waitForOnline(url, (b) => b.stage === 'login' || b.stage === 'relay', 'the login phase');
+    await waitForOnline(url, (b) => b.stage === 'login' || b.stage === 'verify', 'the login phase');
     await post(url, '/api/online/login', { provider: 'claude' });
     await waitForOnline(url, (b) => b.logins.claude?.state === 'done', 'claude login done');
 
-    const relay = await (await post(url, '/api/online/relay')).json();
+    const relay = await (await post(url, '/api/online/verify')).json();
     assert.equal(relay.ok, true);
 
     const handoff = JSON.parse(fs.readFileSync(handoffFile, 'utf8'));
     assert.equal(handoff.state, 'ready', '로그인·중계기가 끝났으니 첫 인사를 해도 된다');
     assert.equal(handoff.login.claude, 'done');
     assert.equal(handoff.login.chatgpt, 'not-needed', '고르지 않은 구독은 기다릴 것이 없다');
-    assert.deepEqual(handoff.relay, { state: 'done', accounts: 1 });
+    assert.equal(handoff.relay,undefined);
     assert.equal(handoff.setup.allDone, true);
     assert.ok(handoff.setupCompletedAt, 'ready 가 된 시각이 찍힌다');
     assert.equal(handoff.cowork.prompted, true, 'Face 가 쓴 칸은 서버가 건드리지 않는다');
@@ -1174,7 +1174,7 @@ test('중계기가 끝나면 handoff.json 이 ready 로 바뀐다 (Face 가 쓴 
   }
 });
 
-test('인수 문서가 아직 없으면 중계기 성공이 그것을 지어내지 않는다', async () => {
+test('인수 문서가 아직 없으면 로그인 확인이 그것을 지어내지 않는다', async () => {
   const s = await start();
   const { url, soulRoot } = s;
   try {
@@ -1185,8 +1185,8 @@ test('인수 문서가 아직 없으면 중계기 성공이 그것을 지어내�
     await waitForProgress(url, (b) => b.percent === 100, 'setup 100%');
 
     await post(url, '/api/online/start');
-    await waitForOnline(url, (b) => b.stage === 'login' || b.stage === 'relay', 'the login phase');
-    const relay = await (await post(url, '/api/online/relay')).json();
+    await waitForOnline(url, (b) => b.stage === 'login' || b.stage === 'verify', 'the login phase');
+    const relay = await (await post(url, '/api/online/verify')).json();
     assert.equal(relay.ok, true, '중계기는 그대로 성공한다');
     assert.equal((await getJson(url, '/api/state')).step, 'done');
     assert.equal(fs.existsSync(path.join(soulRoot, '_agent', 'setup', 'handoff.json')), false,
@@ -1252,10 +1252,10 @@ test('online: 중계기가 뜨면 검사 12·13 을 다시 재어 online.recheck
     ] } };
     writeReceipt(s.soulRoot, before);
     await post(s.url, '/api/online/start');
-    await waitForOnline(s.url, (b) => b.stage === 'login' || b.stage === 'relay', 'login phase');
+    await waitForOnline(s.url, (b) => b.stage === 'login' || b.stage === 'verify', 'login phase');
     await post(s.url, '/api/online/login', { provider: 'claude' });
     await waitForOnline(s.url, (b) => b.logins.claude?.state === 'done', 'login done');
-    const relay = await (await post(s.url, '/api/online/relay')).json();
+    const relay = await (await post(s.url, '/api/online/verify')).json();
     assert.equal(relay.ok, true);
     assert.equal(recheckRoot, s.soulRoot);
     const st = await getJson(s.url, '/api/online/status');
@@ -1278,10 +1278,10 @@ test('online: 다시 재기가 던져도 설치 완료는 막지 않는다(기�
     await post(s.url, '/api/setup/start');
     await waitForProgress(s.url, (b) => b.percent === 100, '100%');
     await post(s.url, '/api/online/start');
-    await waitForOnline(s.url, (b) => b.stage === 'login' || b.stage === 'relay', 'login phase');
+    await waitForOnline(s.url, (b) => b.stage === 'login' || b.stage === 'verify', 'login phase');
     await post(s.url, '/api/online/login', { provider: 'claude' });
     await waitForOnline(s.url, (b) => b.logins.claude?.state === 'done', 'login done');
-    assert.equal((await (await post(s.url, '/api/online/relay')).json()).ok, true);
+    assert.equal((await (await post(s.url, '/api/online/verify')).json()).ok, true);
     assert.equal((await getJson(s.url, '/api/state')).step, 'done');
     assert.match((await getJson(s.url, '/api/online/status')).recheck.error, /probe exploded/);
   } finally {
@@ -1325,169 +1325,12 @@ test('update-offer(2.0.22): finished older install -> step "update" with auto el
 });
 
 // ---------------------------------------------------------------------------
-// 2.0.66 -- IRIS Doctor: hands-free account preparation at the end of the online bundle
-// (lib/doctor-prepare.mjs asks the installed Doctor for `link auto` once). These tests inject a
-// fake in its place: no Doctor is run. What they pin down is the installer side of the contract --
-// when it is called, and that its outcome can never change what "installed" means.
-// ---------------------------------------------------------------------------
-
-// Drives a server to the point where the relay may start, with a real nine-stages-done receipt on
-// disk. `relayRecorded` is what the relay stage (stage 7) left in the receipt.
-async function toRelay(s, { relayRecorded = {} } = {}) {
-  const { url, soulRoot } = s;
-  await answerQuestions(url, ['claude']);
-  await post(url, '/api/structure', { nodes: TREE });
-  await post(url, '/api/summary/confirm');
-  await post(url, '/api/setup/start');
-  await waitForProgress(url, (b) => b.percent === 100, 'setup 100%');
-  const receipt = readReceipt(soulRoot);
-  for (const id of SETUP_STAGE_IDS) {
-    receipt.setup[id] = { status: 'done', startedAt: '2026-11-27T00:00:00.000Z', finishedAt: '2026-11-27T00:01:00.000Z', recorded: id === 'relay' ? relayRecorded : {}, pending: [] };
-  }
-  writeReceipt(soulRoot, receipt);
-  await post(url, '/api/online/start');
-  await waitForOnline(url, (b) => b.stage === 'login' || b.stage === 'relay', 'the login phase');
-  await post(url, '/api/online/login', { provider: 'claude' });
-  await waitForOnline(url, (b) => b.logins.claude?.state === 'done', 'claude login done');
-}
-// everything that decides "is this install finished", with the time stamps taken out
-const verdictOf = (soulRoot) => {
-  const r = readReceipt(soulRoot);
-  return { steps: r.steps, onlineCompleted: r.online?.completed, relay: r.online?.relay, setup: Object.fromEntries(SETUP_STAGE_IDS.map((id) => [id, r.setup[id].status])) };
-};
-const serverLogOf = (s) => fs.readFileSync(path.join(tmp, 'logs', path.basename(s.soulRoot), 'server.log'), 'utf8');
-
-test('doctor prepare (2.0.66): called exactly once when the relay comes up -- after the receipt is written, with this root; never when the relay fails', async () => {
-  const calls = [];
-  const s = await start({ doctorPrepareFn: async (opts) => { calls.push({ ...opts, receiptOnline: readReceipt(opts.root)?.steps?.online }); return { called: true, ok: true, exit: 0, timedOut: false, ms: 5, claude: { linked: true, why: 'linked' }, codex: { prepared: true, why: 'prepared' } }; } });
-  try {
-    await toRelay(s);
-    assert.equal(calls.length, 0, 'not before the relay is up (login alone is not the end of the online bundle)');
-    const relay = await (await post(s.url, '/api/online/relay')).json();
-    assert.equal(relay.ok, true);
-    assert.equal(calls.length, 1, 'once');
-    assert.equal(calls[0].root, s.soulRoot);
-    assert.equal(calls[0].noUserEnv, false);
-    assert.equal(calls[0].receiptOnline, 'done', 'the receipt was already written when Doctor was asked');
-    assert.deepEqual(Object.keys(relay).sort(), ['accounts', 'ok'], 'the answer carries nothing about Doctor');
-    assert.match(serverLogOf(s), /doctor prepare \(online\): ok claude=linked codex=prepared \(5ms\)/);
-  } finally {
-    await s.close();
-  }
-  // the relay fails -> the online bundle did not end -> Doctor is not asked
-  let asked = 0;
-  const f = await start({
-    onlineRunner: { ...okOnline(), startRelay: async () => ({ ok: false, code: 'E-RELAY-START', message: 'x' }) },
-    doctorPrepareFn: async () => { asked += 1; return { called: false, why: 'no-doctor' }; },
-  });
-  try {
-    await toRelay(f);
-    const relay = await (await post(f.url, '/api/online/relay')).json();
-    assert.equal(relay.ok, false);
-    assert.equal(asked, 0);
-  } finally {
-    await f.close();
-  }
-});
-
-test('doctor prepare (2.0.66): whatever it answers -- made, nothing to do, not called, failed, timed out, thrown -- the verdict, the receipt, the handoff and the answer are the same', async () => {
-  const outcomes = {
-    made: async () => ({ called: true, ok: true, exit: 0, timedOut: false, ms: 1, claude: { linked: true, why: 'linked' }, codex: { prepared: true, why: 'prepared' } }),
-    nothing: async () => ({ called: true, ok: true, exit: 0, timedOut: false, ms: 1, claude: { linked: false, why: 'no-iris-key' }, codex: { prepared: false, why: 'ready' } }),
-    notCalled: async () => ({ called: false, why: 'no-doctor' }),
-    failed: async () => ({ called: true, ok: false, exit: 3, timedOut: false, ms: 1, claude: null, codex: null }),
-    timedOut: async () => ({ called: true, ok: false, exit: null, timedOut: true, alive: false, ms: 20000, claude: null, codex: null }),
-    thrown: async () => { throw new Error(['boom', 'D:', 'private', 'someone'].join('\\')); },
-    garbage: async () => 'not an object',
-  };
-  const seen = {};
-  for (const [name, fn] of Object.entries(outcomes)) {
-    const s = await start({ doctorPrepareFn: fn });
-    try {
-      await toRelay(s);
-      const handoffFile = path.join(s.soulRoot, '_agent', 'setup', 'handoff.json');
-      fs.writeFileSync(handoffFile, JSON.stringify({ schema: 1, packageVersion: '2.0.0', state: 'login-pending', subscriptions: ['claude'], leadAgent: 'claude', login: { claude: 'waiting', chatgpt: 'not-needed' }, relay: { state: 'pending', accounts: 0 }, setup: { allDone: true, failed: null }, setupCompletedAt: null }, null, 2), 'utf8');
-      const relay = await (await post(s.url, '/api/online/relay')).json();
-      const state = await getJson(s.url, '/api/state');
-      const handoff = JSON.parse(fs.readFileSync(handoffFile, 'utf8'));
-      delete handoff.setupCompletedAt;
-      delete handoff.writtenAt;
-      seen[name] = { relay, step: state.step, online: { completed: state.online.completed, relay: state.online.relay, stage: state.online.stage }, verdict: verdictOf(s.soulRoot), handoff };
-      // nothing about Doctor reaches the state, the receipt or the handoff document
-      for (const [what, text] of [['state', JSON.stringify(state)], ['receipt', fs.readFileSync(path.join(s.soulRoot, '_agent', 'setup', 'package-receipt.json'), 'utf8')], ['handoff', fs.readFileSync(handoffFile, 'utf8')]]) {
-        assert.ok(!/doctor|"linked"|"prepared"|has-card|no-iris-key|timedOut/i.test(text), `${name}: the ${what} carries the preparation result`);
-      }
-      const log = serverLogOf(s);
-      assert.equal((log.match(/doctor prepare \(online\)/g) ?? []).length, 1, `${name}: exactly one log line`);
-      assert.ok(!log.includes('someone') && !log.includes('private'), `${name}: the log line carries nothing from a thrown error`);
-    } finally {
-      await s.close();
+test('은퇴한 계정 연결, 열쇠 발급, 닥터 경로는 열리지 않는다',async()=>{
+  const s=await start();
+  try{
+    for(const suffix of ['online/relay','online/longkey','online/longkey/skip','doctor']){
+      const res=await post(s.url,'/api/'+suffix,{});
+      assert.equal(res.status,404,suffix);
     }
-  }
-  assert.equal(seen.made.step, 'done');
-  assert.equal(seen.made.verdict.steps.online, 'done');
-  assert.equal(seen.made.handoff.state, 'ready');
-  for (const name of Object.keys(outcomes)) assert.deepEqual(seen[name], seen.made, `${name} must end exactly like "made"`);
-});
-
-test('doctor prepare (2.0.66): a rehearsal (--no-user-env) passes that on; and without a seam the real preparer starts nothing here (no Doctor part)', async () => {
-  const calls = [];
-  const s = await start({ noUserEnv: true, doctorPrepareFn: async (opts) => { calls.push(opts); return { called: false, why: 'rehearsal' }; } });
-  try {
-    await toRelay(s);
-    await post(s.url, '/api/online/relay');
-    assert.deepEqual(calls.map((c) => c.noUserEnv), [true]);
-  } finally {
-    await s.close();
-  }
-  // no seam: the real preparer is used. This soul has no Doctor part, so nothing is spawned and nothing is written.
-  const real = await start();
-  try {
-    await toRelay(real);
-    const relay = await (await post(real.url, '/api/online/relay')).json();
-    assert.equal(relay.ok, true);
-    assert.match(serverLogOf(real), /doctor prepare \(online\): not called \((no-doctor|rehearsal|offline)\)/);
-    assert.equal(fs.existsSync(path.join(real.soulRoot, '_agent', 'doctor')), false, 'the installer never makes the Doctor home itself');
-  } finally {
-    await real.close();
-  }
-});
-
-test('report (2.0.66): doctor.desktopShortcut / startMenuShortcut are answered one by one -- true only when the relay stage recorded that place as made (or kept) AND that file is there right now', async () => {
-  // stand-ins for the two shortcut files (plain files in the temp folder; the report only asks "is it there?")
-  const dir = fs.mkdtempSync(path.join(tmp, 'doctor-lnk-'));
-  const desk = path.join(dir, 'd', 'IRIS Doctor.lnk');
-  const menu = path.join(dir, 'p', 'IRIS Doctor.lnk');
-  const gone = path.join(dir, 'gone', 'IRIS Doctor.lnk');       // recorded, but deleted after the install
-  const folder = path.join(dir, 'folder', 'IRIS Doctor.lnk');   // something else sits at the recorded place
-  for (const f of [desk, menu]) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, 'lnk'); }
-  fs.mkdirSync(folder, { recursive: true });
-  const cases = [
-    ['both made', { doctorShortcut: { status: 'created', desktop: { ok: true, path: desk }, startMenu: { ok: true, path: menu } } }, { desktopShortcut: true, startMenuShortcut: true }],
-    ['both kept', { doctorShortcut: { status: 'kept', desktop: { ok: true, path: desk, kept: true }, startMenu: { ok: true, path: menu, kept: true } } }, { desktopShortcut: true, startMenuShortcut: true }],
-    ['desktop only (start menu failed)', { doctorShortcut: { status: 'partial', desktop: { ok: true, path: desk }, startMenu: { ok: false, path: null, cause: 'x' } } }, { desktopShortcut: true, startMenuShortcut: false }],
-    ['start menu only (a foreign shortcut left on the desktop)', { doctorShortcut: { status: 'partial', desktop: { ok: false, path: null, foreign: true, cause: 'x' }, startMenu: { ok: true, path: menu } } }, { desktopShortcut: false, startMenuShortcut: true }],
-    ['recorded, but the desktop one was deleted since', { doctorShortcut: { status: 'created', desktop: { ok: true, path: gone }, startMenu: { ok: true, path: menu } } }, { desktopShortcut: false, startMenuShortcut: true }],
-    ['recorded, but the start menu one was deleted since', { doctorShortcut: { status: 'created', desktop: { ok: true, path: desk }, startMenu: { ok: true, path: gone } } }, { desktopShortcut: true, startMenuShortcut: false }],
-    ['a folder at the recorded place is not a shortcut', { doctorShortcut: { status: 'created', desktop: { ok: true, path: folder }, startMenu: { ok: true, path: folder } } }, { desktopShortcut: false, startMenuShortcut: false }],
-    ['ok without a path', { doctorShortcut: { status: 'created', desktop: { ok: true, path: null }, startMenu: { ok: true } } }, { desktopShortcut: false, startMenuShortcut: false }],
-    ['rehearsal', { doctorShortcut: { status: 'skipped', reason: 'IRIS_INSTALLER_NO_USER_ENV=1' } }, { desktopShortcut: false, startMenuShortcut: false }],
-    ['no Doctor part', { doctorShortcut: { status: 'absent', reason: 'x' } }, { desktopShortcut: false, startMenuShortcut: false }],
-    ['an install from before 2.0.66', {}, { desktopShortcut: false, startMenuShortcut: false }],
-    // 2.0.69 (2026-12-02 decision: no desktop Doctor shortcut for new installs, an existing one is left alone)
-    ['2.0.69 new install: start menu only, the desktop place is recorded as absent', { doctorShortcut: { status: 'created', desktop: { ok: false, path: null, absent: true }, startMenu: { ok: true, path: menu } } }, { desktopShortcut: false, startMenuShortcut: true }],
-    ['2.0.69 update over 2.0.66-2.0.68: the old desktop one is still there and recorded as kept', { doctorShortcut: { status: 'kept', desktop: { ok: true, path: desk, kept: true }, startMenu: { ok: true, path: menu, kept: true } } }, { desktopShortcut: true, startMenuShortcut: true }],
-    ['2.0.69 new install whose start menu shortcut failed: nowhere', { doctorShortcut: { status: 'failed', desktop: { ok: false, path: null, absent: true }, startMenu: { ok: false, path: null, cause: 'x' } } }, { desktopShortcut: false, startMenuShortcut: false }],
-  ];
-  for (const [label, relayRecorded, want] of cases) {
-    const s = await start({ doctorPrepareFn: async () => ({ called: false, why: 'no-doctor' }) });
-    try {
-      await toRelay(s, { relayRecorded });
-      await post(s.url, '/api/online/relay');
-      const rep = await getJson(s.url, '/api/report');
-      assert.deepEqual(rep.doctor, want, label);
-    } finally {
-      await s.close();
-    }
-  }
+  }finally{ await s.close(); }
 });

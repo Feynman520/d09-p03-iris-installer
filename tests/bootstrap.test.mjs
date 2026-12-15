@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -192,4 +193,21 @@ test('bootstrap.ps1 reuses a running server only when it is the same version; ot
   assert.match(ps1Text, /\/api\/quit"\s+-Method Post\s+-ContentType 'application\/json'\s+-Body '\{\}'/, 'the quit POST must carry a JSON body or the CSRF guard answers 415 (2.0.24)');
   assert.match(ps1Text, /\$Auto\.IsPresent -or/, '--auto must always run its own package');
   assert.doesNotMatch(ps1Text, /Stop-Process[^\n]*-Name/i);
+});
+
+// A Windows PowerShell subprocess can inherit PS7 module paths from Node.
+// Execute only the bootstrap preflight, never the installer or the browser.
+test('bootstrap can hash the payload even with an incompatible module path', { skip: process.platform !== 'win32' }, () => {
+  const prefix = ps1Text.slice(ps1Text.indexOf("$ErrorActionPreference = 'Stop'"), ps1Text.indexOf('# Normalize away'));
+  assert.ok(prefix.startsWith("$ErrorActionPreference = 'Stop'"));
+  assert.match(prefix, /\$PSHOME\\Modules/i);
+  const code = [
+    prefix,
+    "'{}' | ConvertFrom-Json | Out-Null",
+    "$digest = (Get-FileHash -LiteralPath $env:IRIS_BOOT_TEST_FILE -Algorithm SHA256).Hash",
+    "if ($digest.Length -ne 64) { exit 1 }"
+  ].join('\r\n');
+  const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(code, 'utf16le').toString('base64')],
+    { env: { ...process.env, IRIS_BOOT_TEST_FILE: PS1_PATH }, windowsHide: true, timeout: 30000, encoding: 'utf8' });
+  assert.equal(result.status, 0, 'Windows PowerShell could not hash a file in preflight');
 });

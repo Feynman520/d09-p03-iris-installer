@@ -78,7 +78,7 @@ const STAGES = ['unpack', 'env', 'skeleton', 'structure', 'venv', 'adapters', 'r
 // docs\인수문서-handoff-v2.md -- every key the contract table names.
 const HANDOFF_KEYS = [
   'schema', 'packageVersion', 'writtenAt', 'state', 'subscriptions', 'leadAgent',
-  'login', 'relay', 'setup', 'folders', 'nameEnMissing', 'deferred',
+  'login', 'gateMode', 'setup', 'folders', 'nameEnMissing', 'deferred',
   'pendingCapabilities', 'checks', 'reportPath', 'diagnosticsPath',
   'firstMessage', 'cowork', 'resume',
 ];

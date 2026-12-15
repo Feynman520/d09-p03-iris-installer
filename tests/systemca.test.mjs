@@ -131,14 +131,9 @@ test('checkNet: intercepted hosts get their own sentence; plain blocks keep the 
   assert.equal(plain.message, `chatgpt.com 주소에 연결하지 못했습니다. ${RESUME_SENTENCE}`);
 });
 
-test('relay manage script and bootstrap fill NODE_USE_SYSTEM_CA only when empty (and the relay restores it)', () => {
-  const manage = fs.readFileSync(path.join(ROOT, 'patches', 'teamclaude', 'teamclaude-manage.ps1'), 'utf8');
-  assert.match(manage, /if \(-not \$env:NODE_USE_SYSTEM_CA\) \{ \$env:NODE_USE_SYSTEM_CA = '1' \}/);
-  assert.match(manage, /\$env:NODE_USE_SYSTEM_CA = \$priorSystemCa/);
-  assert.ok(manage.indexOf("$env:NODE_USE_SYSTEM_CA = '1'") < manage.indexOf('Start-Process -FilePath $nodePath'));
-  assert.ok(!/use-system-ca/.test(manage.replace(/^\s*#.*$/gm, '')), 'no --use-system-ca flag (older Node refuses to start)');
+test('bootstrap fills NODE_USE_SYSTEM_CA only when empty', () => {
   const boot = fs.readFileSync(path.join(ROOT, 'installer', 'bootstrap.ps1'), 'utf8');
   assert.match(boot, /if \(-not \$env:NODE_USE_SYSTEM_CA\) \{ \$env:NODE_USE_SYSTEM_CA = '1' \}/);
   assert.ok(boot.indexOf("$env:NODE_USE_SYSTEM_CA = '1'") < boot.indexOf('$proc = Start-Process -FilePath $nodeExe'));
-  for (const f of [manage, boot]) assert.equal(Buffer.from(f).findIndex((b) => b > 0x7f), -1, 'ps1 stays ASCII');
+  for (const f of [boot]) assert.equal(Buffer.from(f).findIndex((b) => b > 0x7f), -1, 'ps1 stays ASCII');
 });

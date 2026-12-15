@@ -7,7 +7,7 @@
   "introHeading": "이 PC에서 IRIS를 지웁니다",
   "introFound": "지울 IRIS 폴더",
   "introVersion": "설치된 판: {0}",
-  "introWhat": "지워지는 것\n•  IRIS 폴더 안의 프로그램·설정·지침\n•  저장된 API 키, 구독 로그인 정보(IRIS Doctor 의 계정 연결 포함), 비서의 기억과 대화 기록\n•  바탕화면·시작 메뉴의 「IRIS」·「IRIS Doctor」 바로가기, 사용자 환경변수·PATH 설정, 로그온 자동 시작\n•  실행 중인 IRIS 프로그램(IRIS 창·중계기·IRIS Doctor 등)은 먼저 자동으로 닫힙니다",
+  "introWhat": "지워지는 것\n•  IRIS 폴더 안의 프로그램과 설정, 지침\n•  저장된 API 키와 구독 로그인 정보, 비서의 기억과 대화 기록\n•  IRIS가 만든 바로가기와 사용자 환경 변수, 자동 시작 설정\n•  삭제 전에 실행 중인 IRIS 프로그램을 닫습니다.",
   "optKeep": "내 작업은 남기기 (추천)",
   "optKeepDesc": "IRIS가 깐 것만 지우고, 내가 만든 폴더와 파일은 아래 폴더로 옮겨 둡니다.\n{0}",
   "optKeepNone": "옮길 내 자료가 없습니다. IRIS가 깐 것만 지웁니다.",

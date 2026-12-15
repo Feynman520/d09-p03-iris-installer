@@ -16,10 +16,6 @@
 // `installer/lib/online.mjs` (T19), both reached through the thin adapters in
 // lib/adapters/ so a missing module answers `E-NOT-IMPLEMENTED` instead of
 // stopping the server from booting.
-//
-// Korean here is only what the screen shows verbatim (`message` fields);
-// everything else -- logs, codes, comments -- stays ASCII. The product name of
-// the relay is never written in a user-facing message (설계-v2 7절).
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -42,8 +38,7 @@ import {
 import { createSetupRunner } from './lib/adapters/setup-runner.mjs';
 import { createOnlineRunner } from './lib/adapters/online-runner.mjs';
 // 2.0.66 「1년 열쇠 받기(권장)」 카드의 화면 글(순수 함수). 프로그램을 띄우는 쪽은 다른 온라인 일처럼 onlineRunner 로 부른다.
-import { longKeyMessage } from './lib/longkey.mjs';
-import { installedMode, cancelOfficialLogins, checkGateUpgrade } from './lib/official-gate.mjs';
+import { cancelOfficialLogins, checkGateUpgrade } from './lib/official-gate.mjs';
 // Update mode only (POST /api/auto). The v1 `install()` is deliberately NOT
 // imported any more: an update runs the SAME v2 engine the wizard runs, with
 // the stages an update can change reset to `pending` first (lib/update-plan).
@@ -53,7 +48,6 @@ import { run as defaultRun } from '../lib/run.mjs';
 import { listHolders, stopHolders } from './lib/holders.mjs';
 import { trustSystemRoots } from './lib/systemca.mjs';
 import { buildReportPayload, sendReport, saveReportCopy } from './lib/report-send.mjs';
-import { prepareDoctorAccounts, doctorPrepareLine } from './lib/doctor-prepare.mjs';
 import { agyLock } from './lib/agylock.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -371,14 +365,11 @@ export function startServer({
   finishFn = defaultFinish,
   // 「개발자에게 신고하기」(lib/report-send.mjs) — 시험은 가짜 fetch 를 넣는다.
   reportFetchFn = globalThis.fetch,
-  // ⑦ 뒤 검사 12·13 다시 재기 — 시험은 가짜를 넣어 실제 중계기에 닿지 않게 한다.
   relayRecheckFn = null,
   // 2.0.38: 업데이트가 Claude Code 를 채울지 가르는 유무 검사(root → boolean) — 시험은 가짜를 넣는다.
   claudePresentFn = (root) => fs.existsSync(path.join(root, '_agent', 'shared', 'tools', 'claude', 'claude.cmd')),
   // 2.0.39: 업데이트가 설치기 사본(_agent\setup\installer)을 새 판으로 바꿔 끼우는 함수(ctx → 결과) — 시험은 가짜를 넣는다.
   copyInstallerFn = null,
-  // 2.0.66: 손 안 가는 IRIS Doctor 계정 준비(lib/doctor-prepare.mjs — 설치본의 Doctor 에게 `link auto` 를 한 번) — 시험은 가짜를 넣는다.
-  doctorPrepareFn = null,
   faceDir,
   faceNodeExe,
   workDir,
@@ -883,31 +874,9 @@ export function startServer({
     };
   }
 
-  // ⑦ 중계기가 뜬 뒤 검사 12(클로드 경유)·13(코덱스 경유)만 다시 잰다 — 엔진과 같은 ctx, 온라인 허용.
   async function defaultRelayRecheck(root) {
     const { runChecks } = await import('./setup/checks.mjs');
     const { normalizeContext } = await import('./setup/engine.mjs');
-    // 중계기 설정 손질 뒤 살아 있는 중계기에 다시 읽게 한다(재시작 없음, 4초 안에 답 없으면 포기).
-    if(installedMode(root)!=='official'){
-    const reloadRelay = async () => {
-      const ac = new AbortController(); const t = setTimeout(() => ac.abort(), 4000);
-      await fetch('http://127.0.0.1:3456/teamclaude/reload', { method: 'POST', signal: ac.signal }).catch(() => {}).finally(() => clearTimeout(t));
-    };
-    // 코덱스 계정 표시 이름(2.0.30): importFrom 항목에 이메일 displayName 을 채우고 중계기에 다시 읽게 한다 — 옛 판이 남긴
-    // 'codex' 이름표가 대시보드에 "CODEX" 로만 보이던 것. 실패해도 재측정은 계속.
-    try {
-      const { refreshCodexDisplayName, resolveTeamclaudeConfigPath } = await import('./lib/login.mjs');
-      const r = refreshCodexDisplayName({ root, teamclaudeConfigPath: resolveTeamclaudeConfigPath({ root }) });
-      if (r.changed) { log(`codex displayName -> ${r.email}`); await reloadRelay(); }
-    } catch (err) { log(`codex displayName refresh skipped: ${String(err?.message ?? err)}`); }
-    // 전환 임계점 기본 100%(2.0.31): 옛 설치가 남긴 0.98 을 1 로 올린다(빠진 칸 채우기와 같은 함수, 계정·토큰 무접촉).
-    // 「업데이트」는 relay 단계를 건너뛰므로(KEEP_DONE) 여기서 해야 이미 설치된 PC 에도 닿는다.
-    try {
-      const { ensureRelayConfigDefaults, resolveTeamclaudeConfigPath } = await import('./lib/login.mjs');
-      const { patched } = ensureRelayConfigDefaults(resolveTeamclaudeConfigPath({ root }));
-      if (patched.length) { log(`relay config patched: ${patched.join(', ')}`); await reloadRelay(); }
-    } catch (err) { log(`relay config defaults skipped: ${String(err?.message ?? err)}`); }
-    }
     const ctx = normalizeContext({ ...buildSetupContext(root), offline: false });
     const rc = await runChecks(ctx, { only: ['relay', 'relayCodex'] });
     return {
@@ -1077,9 +1046,9 @@ export function startServer({
       // (클로드 상자는 화면이 내려받기 동안 스스로 잠근다.)
       for (const provider of subs) {
         state.online.logins[provider] = state.online.logins[provider]
-          ?? { state: 'waiting', cli: 'pending', relay: 'pending', reason: null };
+          ?? { state: 'waiting', cli: 'pending', reason: null };
       }
-      // Claude Code 는 구독 선택과 상관없이 늘 받는다 — 나중에 대시보드에서 Claude 계정만 더하면
+      // Claude를 나중에 선택할 수도 있어 공식 프로그램을 미리 준비한다.
       // IRIS 창에서 바로 쓸 수 있어야 한다. 클로드를 고르지 않은 설치에서 실패하면 막지 않고
       // `optional` 로 표시해 경고만 남긴다(코덱스로 일하는 데는 지장이 없다).
       const claudeWanted = subs.includes('claude');
@@ -1124,7 +1093,7 @@ export function startServer({
       state.online.stage = 'login';
       for (const provider of subs) {
         state.online.logins[provider] = state.online.logins[provider]
-          ?? { state: 'waiting', cli: 'pending', relay: 'pending', reason: null };
+          ?? { state: 'waiting', cli: 'pending', reason: null };
       }
     } catch (err) {
       state.online.error = { code: 'E-ONLINE', detail: String(err?.message ?? err) };
@@ -1154,37 +1123,32 @@ export function startServer({
     // settled in state.online.
     for (const provider of subs) {
       const entry = state.online.logins[provider];
-      if (!entry || entry.state === 'done' || entry.state === 'not-needed') continue;
+      if (!entry || entry.state === 'done' || entry.state === 'not-needed' || entry.state === 'failed') continue;
+      if(provider==='claude' && state.online.claude?.state==='downloading')continue;
       try {
         const st = await onlineRunner.loginStatus({ provider, root, nodeDir: state.nodeDir });
         if (st && st.code !== 'E-NOT-IMPLEMENTED') {
+          if(state.online.logins[provider]!==entry)continue;
+          const needsClick=(!entry.startedAt && st.reason==='login-required');
           state.online.logins[provider] = {
-            state: st.state ?? entry.state,
+            state: needsClick ? 'pending' : (st.state ?? entry.state),
+            startedAt:entry.startedAt??null,
             cli: st.cli ?? entry.cli,
-            relay: st.relay ?? entry.relay,
-            reason: st.reason ?? null,
-            // 2.0.33: 파이프 로그인이 알아낸 자동 복귀 주소(화면의 "브라우저가 안 열렸으면 여기" 링크). 수동 코드 주소는 절대 아니다.
-            mode: entry.mode ?? null,
-            url: st.url ?? entry.url ?? null,
-            startedAt: entry.startedAt ?? null,
-            // 2.0.54: 옮겨 담기 진행 표시(시작 시각 → 화면의 "n초째")와 실패 이유(CLI 마지막 말, 토큰 가림)
-            relayStartedAt: st.relayStartedAt ?? null,
-            relayPhase: st.relayPhase ?? null,
+            reason: needsClick ? null : (st.reason ?? null),
             detail: st.detail ?? null,
           };
         }
       } catch { /* a polling route must never throw */ }
     }
     const allLoggedIn = subs.length > 0 && subs.every((p) => state.online.logins[p]?.state === 'done');
-    if (allLoggedIn && state.online.stage === 'login') state.online.stage = 'relay';
+    if (allLoggedIn && state.online.stage === 'login') state.online.stage = 'verify';
     // 단계가 바뀐 시각 — 화면이 "n분째"를 그려 멈춤/진행을 가르게(2026-09-17 사용자 요청).
     if (state.online.stage !== state.online.stageSeen) {
       state.online.stageSeen = state.online.stage;
       state.online.stageAt = Date.now();
     }
     save();
-    // 2.0.66: `longKey` = 「1년 열쇠 받기(권장)」 카드의 상태(읽기만 — 아래 ⑦-부록). state.online 에 넣지 않으므로 상태 파일 · 영수증에는 가지 않는다.
-    sendJson(res, 200, { ok: true, step: state.step, ...state.online, official:installedMode(state.soul?.root)==='official', running: onlineRunning, now: Date.now(), longKey: await longKeyView() });
+    sendJson(res, 200, { ok:true, step:state.step, ...state.online, official:true, running:onlineRunning, now:Date.now() });
   });
 
   async function doLogin(body, res, { retry }) {
@@ -1200,17 +1164,18 @@ export function startServer({
       sendJson(res, 200, { ok: false, provider, reason: 'claude-downloading', message: 'Claude Code를 아직 내려받는 중입니다. 내려받기가 끝나면 로그인 단추가 켜집니다.' });
       return;
     }
-    const started = await onlineRunner.startLogin({
-      provider, root: state.soul.root, nodeDir: state.nodeDir, retry: !!retry,
-    });
+    if(!state.choice?.subscriptions?.includes(provider)){
+      sendJson(res,200,{ok:false,reason:'not-selected',message:'사용할 서비스를 먼저 선택해 주세요.'});
+      return;
+    }
+    let started;
+    try{started=await onlineRunner.startLogin({provider,root:state.soul.root,nodeDir:state.nodeDir,retry:!!retry});}
+    catch{started={ok:false,reason:'login-required',message:'공식 로그인 설정을 확인해 주세요.'};}
+    state.online.verification={state:'pending',accounts:0};
     state.online.logins[provider] = {
       state: started?.ok ? (started.state ?? 'waiting') : 'failed',
       cli: started?.cli ?? 'pending',
-      relay: started?.relay ?? 'pending',
       reason: started?.reason ?? null,
-      mode: started?.mode ?? null,
-      url: null,
-      // 화면이 "20초가 지나도 링크가 없으면 「다시 로그인」"을 켜는 기준 시각.
       startedAt: Date.now(),
     };
     state.online.stage = 'login';
@@ -1246,11 +1211,15 @@ export function startServer({
     const before = state.choice?.subscriptions ?? [];
     const leadAgent = subs.includes('claude') ? 'claude' : 'chatgpt';
     state.choice = { subscriptions: subs, leadAgent };
+    if(before.join()!==subs.join()){
+      state.online.verification={state:'pending',accounts:0};
+      state.online.completed=false;
+    }
     const logins = state.online.logins ?? (state.online.logins = {});
     for (const p of ['claude', 'chatgpt']) {
       const cur = logins[p];
       if (!subs.includes(p)) { logins[p] = { ...(cur ?? {}), state: 'not-needed', reason: null }; continue; }
-      if (!cur || cur.state === 'not-needed') logins[p] = { state: 'waiting', cli: 'pending', relay: 'pending', reason: null, mode: null, url: null };
+      if (!cur || cur.state === 'not-needed') logins[p] = { state: 'waiting', cli: 'pending', reason: null, mode: null, url: null };
     }
     // 새로 더한 구독이 클로드이고 온라인 묶음이 이미 지나갔으면(claude 단계를 건너뜀) 그 단계를 다시 돌린다.
     const added = subs.filter((p) => !before.includes(p));
@@ -1271,75 +1240,31 @@ export function startServer({
     sendJson(res, 200, { ok: true, subscriptions: subs, leadAgent, restarted });
   }));
 
-  // --- IRIS Doctor: 손 안 가는 계정 준비(2.0.66) ---------------------------------
-  // 온라인 묶음이 끝났을 때와 업데이트가 끝났을 때 한 번씩, 설치본의 Doctor 에게 `link auto` 를 부른다(통신 0 · 브라우저 0 ·
-  // 만들 것이 없으면 Doctor 가 아무것도 쓰지 않는다 — lib/doctor-prepare.mjs 머리말). Doctor 부품이 없거나 연습 실행 ·
-  // 오프라인이면 부르지 않는다.
-  // **결과는 기록 한 줄뿐이다.** 상태(state) · 영수증 · 인수 문서 · 응답 어디에도 싣지 않는다 — Doctor 의 준비 여부가
-  // 설치 완료 판정(resumeVerdict · setupAllDone · onlineDone)에 섞이면 준비 실패가 "설치 미완료"로 읽혀 재로그인을 되풀이하게 된다.
-  // 이 호출은 기다린다 — 그래서 **뒤따르는 일(온라인 묶음의 응답 · 업데이트 끝의 IRIS 창 다시 열기)을 그만큼 늦출 수 있다:
-  // 진입부터 통상 20초 안에 돌아온다(시스템이 멈춘 시간은 제외)** (DOCTOR_PREPARE_TIMEOUT_MS = 그 함수에 들어온 때부터 돌려줄
-  // 때까지의 전체 마감 · 파일 확인 · 끝내기와 그 확인까지 그 안 · 끝내기는 비동기라 그동안에도 서버는 요청을 받는다. 마감은
-  // 타이머로 재므로 PC 가 절전에 들었거나 프로세스가 멈춰 있던 시간은 빠진다). 보통은 node 하나가 떴다 끝나는 시간이다.
-  // 무슨 일이 있어도 던지지 않는다.
-  async function prepareDoctor(root, where) {
-    try {
-      if(installedMode(root)==='official'){
-        log(`doctor prepare (${where}): not called (official-login)`);
-        return;
-      }
-      const r = await (doctorPrepareFn ?? prepareDoctorAccounts)({ root, noUserEnv: userEnvSkipped });
-      log(`doctor prepare (${where}): ${doctorPrepareLine(r)}`);
-    } catch (err) {
-      log(`doctor prepare (${where}) failed: ${String(err?.name ?? 'Error')}`);
-    }
-  }
-  // 「IRIS Doctor」 바로가기가 **지금** 있는가 — 바탕화면과 시작 메뉴를 **각각** 답한다.
-  // 참 = 실행기 단계가 그 자리를 "만들었다 / 이 설치의 것이 이미 있어 그대로 뒀다"고 적었고(ok) **그 기록의 파일이 지금도 있다**.
-  // 기록만 믿지 않는다: 설치 뒤에 사람이 지웠거나 옮겼으면 "바탕화면의 「IRIS Doctor」를 여세요"는 거짓말이 된다.
-  // 못 만들었거나(실패 · 남의 바로가기를 그대로 둠) 연습 실행이면 거짓. 완료 화면 · 업데이트 완료 글이 이 답대로만 말한다.
-  function doctorShortcutsNow(root) {
-    const out = { desktop: false, startMenu: false };
-    try {
-      const rec = readReceiptFn(root)?.setup?.relay?.recorded?.doctorShortcut;
-      for (const where of ['desktop', 'startMenu']) {
-        const one = rec?.[where];
-        if (one?.ok !== true || typeof one.path !== 'string' || !one.path) continue;
-        try { out[where] = fs.lstatSync(one.path).isFile(); } catch { out[where] = false; }
-      }
-    } catch { /* 읽지 못하면 둘 다 "없다" */ }
-    return out;
-  }
-  // 마지막 방송에 실을 칸(2.0.69): 입구는 시작 메뉴다 — `doctorStartMenu` 가 참이면 화면이 "윈도우 키 → IRIS Doctor" 안내를 덧붙인다.
-  // `doctorShortcut`(바탕화면, 2.0.66 부터의 칸 이름 그대로)은 옛 판이 만든 것이 지금도 있을 때만 참이고, 시작 메뉴에 없을 때의 안내에만 쓰인다.
-  const doctorShortcutFlags = (root) => {
-    const now = doctorShortcutsNow(root);
-    return { ...(now.desktop ? { doctorShortcut: true } : {}), ...(now.startMenu ? { doctorStartMenu: true } : {}) };
-  };
-
-  routes.set('POST /api/online/relay', withBody(async (body, req, res) => {
+  routes.set('POST /api/online/verify', withBody(async (body, req, res) => {
     if (!requireLocated(res)) return;
     const root = state.soul.root;
-    state.online.relay = { ...(state.online.relay ?? {}), state: 'running' };
-    state.online.stage = 'relay';
+    const providers=state.choice?.subscriptions;
+    if(!providers?.length){sendJson(res,200,{ok:false,reason:'no-selection'});return;}
+    if(state.online.verification?.state==='running'){sendJson(res,200,{ok:false,reason:'busy'});return;}
+    const pending={state:'running',accounts:0};
+    state.online.verification=pending;
+    state.online.stage = 'verify';
     save();
-    const relay = await onlineRunner.startRelay({ root, nodeDir: state.nodeDir, log, providers: state.choice?.subscriptions });
-    state.online.relay = {
-      state: relay?.ok ? (relay.state ?? 'done') : 'failed',
-      accounts: relay?.accounts ?? 0,
-      code: relay?.code ?? null,
+    let checked;
+    try{checked=await onlineRunner.verifyLogins({root,nodeDir:state.nodeDir,log,providers});}
+    catch{checked={ok:false,message:'공식 로그인 설정과 연결 프로그램을 확인한 뒤 다시 시도해 주세요.'};}
+    if(state.online.verification!==pending){sendJson(res,200,{ok:false,reason:'selection-changed'});return;}
+    state.online.verification = {
+      state: checked?.ok ? (checked.state ?? 'done') : 'failed',
+      accounts: checked?.accounts ?? 0,
+      code: checked?.code ?? null,
       // 실패 문장·원문을 화면으로(2026-09-17 실제 사용자 실측: "아직 연결되지 않았습니다"만 보임).
-      message: relay?.ok ? null : (relay?.message ?? '중계기를 시작하지 못했습니다.'),
-      detail: relay?.ok ? null : (relay?.detail == null ? null : JSON.stringify(relay.detail)),
+      message: checked?.ok ? null : (checked?.message ?? '공식 로그인을 확인하지 못했습니다.'),
+      detail: checked?.ok ? null : (checked?.detail == null ? null : JSON.stringify(checked.detail)),
     };
-    if (!relay?.ok) log(`online relay failed: ${state.online.relay.message}${state.online.relay.detail ? ` ${state.online.relay.detail}` : ''}`);
-    state.online.stage = 'relay';
-    if (relay?.ok) {
-      // 검사 12·13 다시 재기(2026-09-19, 코덱스만 쓰는 실제 PC 실측): 신규 설치의 ⑥ 에서는 중계기가 아직 없어
-      // 검사 13 이 "대기"로 끝나고 CA 번들(codex-ca-bundle.pem)이 만들어지지 않는다. 그런데 ⑦ 뒤에 아무도 다시
-      // 재지 않아 코덱스 심의 SSL_CERT_FILE 이 **없는 파일**을 가리킨 채 남았다 — 대시보드에 코덱스 활동이 안 잡힌 원인.
-      // 중계기가 살아 있는 지금 다시 재면 CA 를 만들고(첫 CONNECT) 번들을 쓴다. 실패해도 설치를 막지 않는다(기록만).
-      // (2.0.49 부터 코덱스는 가로채기·CA 번들을 쓰지 않는다 — 다시 재기는 계정 수·배선 확인으로 남는다.)
+    if (!checked?.ok) log(`official login failed: ${state.online.verification.message}${state.online.verification.detail ? ` ${state.online.verification.detail}` : ''}`);
+    state.online.stage = 'verify';
+    if (checked?.ok) {
       try {
         const rc = await (relayRecheckFn ?? defaultRelayRecheck)(root);
         state.online.recheck = rc;
@@ -1347,6 +1272,9 @@ export function startServer({
       } catch (err) {
         state.online.recheck = { at: new Date().toISOString(), items: [], error: String(err?.message ?? err) };
         log(`online recheck failed: ${String(err?.stack ?? err)}`);
+      }
+      if(state.online.verification.state!=='done'||state.choice?.subscriptions?.join()!==providers.join()){
+        sendJson(res,200,{ok:false,reason:'selection-changed'});return;
       }
       state.online.completed = true;
       state.step = 'done';
@@ -1373,7 +1301,7 @@ export function startServer({
         }
       } catch { /* the receipt is the engine's; a failure here is not fatal */ }
       // 인수 문서(handoff.json)는 ⑨ 검사가 로그인 전에 써 둔 것이라 아직
-      // `login-pending` 이다. 로그인·중계기가 끝난 지금이 `ready` 로 바뀌는
+      // 로그인 확인이 끝나면 인수 문서도 갱신한다.
       // 유일한 순간이다(계약 = docs/인수문서-handoff-v2.md). 엔진처럼 동적으로
       // 부른다 — 이 모듈이 없어도 서버는 떠야 한다.
       try {
@@ -1385,140 +1313,17 @@ export function startServer({
       } catch (err) {
         log(`handoff refresh failed: ${String(err?.message ?? err)}`);
       }
-      log('online relay ok -> done');
-      // 온라인 묶음의 끝: 영수증 · 인수 문서를 다 쓴 **뒤에** Doctor 계정을 손 없이 준비한다(결과는 위 기록에 섞이지 않는다).
-      await prepareDoctor(root, 'online');
+      log('official login ok -> done');
     }
     save();
     sendJson(res, 200, {
-      ok: relay?.ok === true,
-      ...(relay?.code ? { code: relay.code } : {}),
-      ...(relay?.message ? { message: relay.message } : {}),
-      accounts: state.online.relay.accounts,
+      ok: checked?.ok === true,
+      ...(checked?.code ? { code: checked.code } : {}),
+      ...(checked?.message ? { message: checked.message } : {}),
+      accounts: state.online.verification.accounts,
     });
   }));
 
-  // --- ⑦-부록 1년 열쇠 받기(권장 카드, 2.0.66) ------------------------------
-  // 받는 것은 **IRIS 창 세션용 1년 열쇠 하나**다(IRIS 창 설정의 「1년 열쇠 받기」와 같은 도구 · 같은 길). 중계기 설정은 쓰지 않는다.
-  // 클로드 로그인이 **끝난 뒤** 사람이 「받기」를 눌렀을 때만 움직인다. 누르지 않으면 어떤 파일도 쓰지 않는다
-  // (상태 조회는 읽기만 하고 기록도 남기지 않는다). 건너뛰어도 · 실패해도 · 두 번 눌러도 · 설치 창을 닫아도
-  // 기존 로그인과 설치 완료 상태는 그대로다 — 이 카드는 완료 판정(setupAllDone · onlineDone · resumeVerdict)에 들어가지 않는다.
-  //   · 진행 상태(승인 주소 포함)는 메모리에만 둔다 — state.online(→ 상태 파일 · 영수증)에 넣지 않고 기록에도 남기지 않는다.
-  //   · 결과가 났을 때만 영수증 `online.logins.claude` 에 세 칸을 더한다: longKey(true/false) · longKeyExpiresAt · longKeyAt.
-  //     이름 · 열쇠는 적지 않는다.
-  let longKeySkipped = false;      // 「나중에」 — 메모리에만
-  let longKeyEverStarted = false;  // 한 번이라도 띄웠을 때만 종료 길에서 정리한다
-
-  const claudeLoggedIn = () => installedMode(state.soul?.root)!=='official' && (state.choice?.subscriptions ?? []).includes('claude')
-    && state.online?.logins?.claude?.state === 'done';
-
-  async function longKeyView() {
-    const view = {
-      offered: false, state: 'idle', skipped: longKeySkipped,
-      url: null, startedAt: null, expiresAt: null, reason: null, message: null,
-    };
-    try {
-      const root = state.soul?.root;
-      if (!root || !soulConfirmed || !claudeLoggedIn()) return view;
-      if (typeof onlineRunner.longKeyStatus !== 'function') return view;
-      const job = await onlineRunner.longKeyStatus({ root });
-      if (job && typeof job.state === 'string' && job.state !== 'idle') {
-        return {
-          ...view, offered: true, state: job.state, url: job.url ?? null, startedAt: job.startedAt ?? null,
-          expiresAt: job.expiresAt ?? null, reason: job.reason ?? null, message: job.message ?? null,
-        };
-      }
-      const rec = state.online.logins.claude;
-      if (rec.longKey === true) {
-        const expiresAt = rec.longKeyExpiresAt ?? null;
-        return { ...view, offered: true, state: 'done', expiresAt, message: longKeyMessage({ state: 'done', expiresAt }) };
-      }
-      if (typeof onlineRunner.longKeyAvailability !== 'function') return view;
-      const avail = await onlineRunner.longKeyAvailability({ root, nodeDir: state.nodeDir });
-      return { ...view, offered: avail?.available === true, reason: avail?.available === true ? null : (avail?.reason ?? null) };
-    } catch {
-      return view; // 조회 창구는 던지지 않는다
-    }
-  }
-
-  // 결과가 난 것만 적는다: 받음 = true, 못 받음 = false. 이미 "받음"이 적혀 있으면 그 뒤의 실패가 그 줄을 고치지 않는다
-  // (앞서 받은 열쇠는 그대로 유효하다).
-  async function recordLongKey(result) {
-    try {
-      const got = result?.state === 'done';
-      const prior = state.online?.logins?.claude ?? null;
-      if (!got && prior?.longKey === true) return;
-      const patch = {
-        longKey: got,
-        longKeyExpiresAt: got ? (result?.expiresAt ?? null) : null,
-        longKeyAt: new Date().toISOString(),
-      };
-      if (prior) state.online.logins.claude = { ...prior, ...patch };
-      save();
-      const root = state.soul?.root;
-      const receipt = root ? readReceiptFn(root) : null;
-      if (receipt && !isLegacyReceipt(receipt)) {
-        receipt.online = receipt.online ?? {};
-        receipt.online.logins = receipt.online.logins ?? {};
-        receipt.online.logins.claude = { ...(receipt.online.logins.claude ?? {}), ...patch };
-        writeReceiptFn(root, receipt);
-        // 인수 문서가 이미 있으면 1년 열쇠 한 줄만 갈아 끼운다(다른 칸은 그대로). 없으면 만들지 않는다.
-        try {
-          const { refreshHandoffLongKey } = await import('./setup/handoff.mjs');
-          refreshHandoffLongKey({ root, receipt, fs });
-        } catch (err) {
-          log(`longkey handoff line skipped: ${String(err?.message ?? err)}`);
-        }
-      }
-    } catch (err) {
-      log(`longkey record failed: ${String(err?.message ?? err)}`);
-    }
-  }
-
-  // 설치 창이 닫힐 때: 자기가 띄운 그 프로그램(PID 하나)만 끝낸다. 띄운 적이 없으면 아무것도 하지 않는다.
-  // (서버 프로세스가 여기까지 오지 못하고 죽어도 자식은 남지 않는다 — lib/longkey.mjs 머리말.)
-  async function stopOwnLongKey() {
-    if(state.soul?.root)cancelOfficialLogins(state.soul.root);
-    if (!longKeyEverStarted || typeof onlineRunner.stopLongKey !== 'function') return;
-    try { await onlineRunner.stopLongKey({ root: state.soul?.root }); } catch { /* 종료 길을 막지 않는다 */ }
-  }
-
-  routes.set('GET /api/online/longkey', async (req, res) => {
-    sendJson(res, 200, { ok: true, longKey: await longKeyView(), now: Date.now() });
-  });
-
-  routes.set('POST /api/online/longkey', withBody(async (body, req, res) => {
-    if (!requireLocated(res)) return;
-    if (!claudeLoggedIn()) {
-      sendJson(res, 200, { ok: false, reason: 'claude-login-first', message: 'Claude 로그인이 끝난 뒤에 받을 수 있습니다.', longKey: await longKeyView() });
-      return;
-    }
-    if (typeof onlineRunner.startLongKey !== 'function') {
-      sendJson(res, 200, { ok: false, code: 'E-NOT-IMPLEMENTED', message: '이 설치기에는 1년 열쇠 받기가 들어 있지 않습니다.', longKey: await longKeyView() });
-      return;
-    }
-    longKeySkipped = false;
-    longKeyEverStarted = true;
-    let started;
-    try {
-      started = await onlineRunner.startLongKey({ root: state.soul.root, nodeDir: state.nodeDir, log, onFinish: recordLongKey });
-    } catch (err) {
-      started = { ok: false, reason: 'spawn-failed' };
-      log(`longkey start threw: ${String(err?.message ?? err)}`);
-    }
-    sendJson(res, 200, {
-      ok: started?.ok === true,
-      ...(started?.already ? { already: true } : {}),
-      ...(started?.ok === true ? {} : { reason: started?.reason ?? started?.code ?? 'failed', message: started?.message ?? '1년 열쇠 받기를 시작하지 못했습니다. 지금 로그인은 그대로 쓸 수 있습니다.' }),
-      longKey: await longKeyView(),
-    });
-  }));
-
-  // 「나중에」 — 메모리에만 적는다(파일 · 영수증 · 기록 무변경). 돌고 있는 것이 있으면 건드리지 않는다.
-  routes.set('POST /api/online/longkey/skip', withBody(async (body, req, res) => {
-    longKeySkipped = true;
-    sendJson(res, 200, { ok: true, longKey: await longKeyView() });
-  }));
 
   // --- ⑧ 완료 보고 ---------------------------------------------------------
   routes.set('GET /api/report', async (req, res) => {
@@ -1546,10 +1351,7 @@ export function startServer({
     const pendingCapabilities = handoff?.pendingCapabilities ?? state.setup?.pending ?? [];
     state.report = { markdownPath, handoffPath: handoff ? path.join(setupDir, 'handoff.json') : null, pendingCapabilities };
     save();
-    // 2.0.66: 완료 화면이 "IRIS 가 열리지 않을 때는 「IRIS Doctor」"를 안내해도 되는가(바로가기가 실제로 있을 때만 참 — 2.0.69 부터 입구는 시작 메뉴).
-    // 인수 문서(handoff.json)에는 싣지 않는다 — 화면 안내용 칸이다. 바탕화면과 시작 메뉴를 각각 답한다(지금 있는 것만 참).
-    const doctorLnk = doctorShortcutsNow(root);
-    sendJson(res, 200, { ok: true, markdown, handoff, pendingCapabilities, doctor: { desktopShortcut: doctorLnk.desktop, startMenuShortcut: doctorLnk.startMenu } });
+    sendJson(res, 200, { ok:true, markdown, handoff, pendingCapabilities });
   });
 
   routes.set('POST /api/open-face', withBody(async (body, req, res) => {
@@ -1759,21 +1561,18 @@ export function startServer({
         }
       }
 
-      // 업데이트 경로도 검사 12·13 을 다시 잰다(2.0.21, 2026-09-19). 업데이트는 `checks` 단계를 건너뛰고(KEEP_DONE)
-      // 온라인 단계도 없으므로, 2.0.20 의 "⑦ 뒤 재측정"만으로는 이미 설치된 PC 가 「업데이트」를 눌러도
-      // 코덱스 CA 번들이 끝내 만들어지지 않는다. 계정 연결이 끝난 PC 에서만: 중계기를 띄우고(살아 있으면 무접촉)
-      // 다시 재어 결과를 상태·영수증에 싣는다. 실패해도 업데이트는 끝난다(기록만).
+      // 이전에 로그인을 마친 설치본은 공식 프로그램의 현재 상태를 다시 확인한다.
       let updateRecheck = null;
       if (priorReceipt?.online?.completed === true || priorReceipt?.steps?.online === 'done') {
         try {
           forward({ part: 'relay-recheck', pct: 96, status: 'running' });
-          const relay = await onlineRunner.startRelay({ root, nodeDir: state.nodeDir, log, providers:state.choice?.subscriptions??priorReceipt?.choice?.subscriptions });
-          if (relay?.ok) {
+          const checked = await onlineRunner.verifyLogins({ root, nodeDir: state.nodeDir, log, providers:state.choice?.subscriptions??priorReceipt?.choice?.subscriptions });
+          if (checked?.ok) {
             updateRecheck = await (relayRecheckFn ?? defaultRelayRecheck)(root);
             log(`auto recheck: ${updateRecheck.items.map((c) => `${c.id}=${c.status}`).join(' ')}`);
           } else {
-            updateRecheck = { at: new Date().toISOString(), items: [], error: relay?.message ?? '중계기를 시작하지 못했습니다' };
-            log(`auto recheck skipped: relay not up (${updateRecheck.error})`);
+            updateRecheck = { at: new Date().toISOString(), items: [], error: checked?.message ?? '공식 로그인을 확인하지 못했습니다' };
+            log(`로그인 확인을 마치지 못했습니다 (${updateRecheck.error})`);
           }
           forward({ part: 'relay-recheck', pct: 97, status: updateRecheck.error ? 'error' : 'done' });
         } catch (err) {
@@ -1839,9 +1638,6 @@ export function startServer({
         log(`auto receipt version refresh failed: ${String(err?.message ?? err)}`);
       }
 
-      // 2.0.66: 업데이트의 끝에서도 Doctor 계정을 손 없이 준비한다(이미 설치된 PC 가 이 판으로 올라올 때 1년 열쇠가 있으면 사본).
-      // 영수증을 다 쓴 뒤 · IRIS 창을 다시 열기 전. 결과는 기록 한 줄뿐 — 업데이트의 성공 · 실패에 섞지 않는다.
-      await prepareDoctor(root, 'update');
 
       forward({ part: 'login', pct: 96, status: 'skipped', skipped: true });
 
@@ -1864,8 +1660,7 @@ export function startServer({
       };
       state.step = 'done';
       save();
-      // 마지막 방송에 칸 둘(참일 때만): 「IRIS Doctor」 바로가기가 시작 메뉴 · 바탕화면에 지금 있는가 — 화면이 그 답대로 안내 한 줄을 덧붙인다.
-      pushEvent({ part: null, pct: 100, skipped: false, status: 'done', error: null, done: true, ...doctorShortcutFlags(root) });
+      pushEvent({ part: null, pct: 100, skipped: false, status: 'done', error: null, done: true });
     } catch (err) {
       failAuto('setup', err?.code ?? 'install_failed', String(err?.message ?? err));
     } finally {
@@ -1887,14 +1682,14 @@ export function startServer({
 
     // 2.0.66 — 자리 선점: **첫 기다림(await) 앞에서** "진행 중"을 세운다. 전에는 아래의 프로그램 조회를 기다린 뒤에야
     // 세웠기 때문에, 그 사이에 들어온 둘째 진입(화면의 POST 가 둘 · POST + 800ms 자가 시작)이 같은 확인을 통과해
-    // runAuto 가 둘 돌 수 있었다(풀기 · 영수증 · 중계기 시작 · 창 다시 열기가 겹친다). 위의 확인들은 전부 기다림 없는
+    // runAuto 가 둘 돌 수 있었다(풀기 · 영수증 · 로그인 확인 · 창 다시 열기가 겹친다). 위의 확인들은 전부 기다림 없는
     // 동기 코드라, 여기까지 온 진입은 한 번에 하나뿐이다.
     // 푸는 자리: runAuto 에 넘기기 전에 여기서 나가는 모든 길(아래 save() 가 던지는 것 포함 — 전에는 그 길에서
     // "진행 중"이 영영 남았다)은 finally 가 풀고, 넘긴 뒤에는 runAuto 의 finally 가 푼다.
     autoRunning = true;
     let handedOver = false;
     try {
-      // 업데이트는 설치 폴더의 IRIS 프로그램(창·데몬·중계기·대시보드·IRIS Cowork 모듈)이 부품을 쥐고 있으면 풀기에서 멈춘다
+      // 업데이트는 설치 폴더의 IRIS 프로그램(창·데몬·IRIS Cowork 모듈)이 부품을 쥐고 있으면 풀기에서 멈춘다
       // (2026-09-19 데스크탑 실측: E-UNPACK "IRIS 프로그램 8개가 아직 실행 중", 2.0.26). 창 「업데이트」 길은 적용기가
       // 데몬만 끄고 나머지는 두며, 손 실행 길은 아무것도 끄지 않았다. 여기서 **우리 프로그램만 PID 로** 닫고 시작한다
       // (⑥ 의 「IRIS 프로그램 닫고 다시 시도」와 같은 holdersFn — 이름·포트 일괄 종료 없음). 끝나면 relaunch 가 창을 다시 연다.
@@ -1932,8 +1727,7 @@ export function startServer({
   routes.set('POST /api/quit', async (req, res) => {
     sendJson(res, 200, { ok: true });
     setTimeout(async () => {
-      // 2.0.66: 1년 열쇠 받기를 띄워 둔 채 닫으면 그 프로그램(자기 PID)만 먼저 끝낸다. 띄운 적이 없으면 아무 일도 없다.
-      await stopOwnLongKey();
+      if(state.soul?.root)cancelOfficialLogins(state.soul.root);
       if (onQuit) onQuit();
       else process.exit(0);
     }, 200);
@@ -2003,8 +1797,7 @@ export function startServer({
         port: actualPort,
         url: `http://127.0.0.1:${actualPort}`,
         close: () => new Promise((res) => {
-          // 2.0.66: a 1년 열쇠 helper this server started (own PID only) must not outlive it. No-op when none was started.
-          stopOwnLongKey();
+          if(state.soul?.root)cancelOfficialLogins(state.soul.root);
           // An open SSE response keeps the socket alive forever, so
           // server.close() would never call back. End them first.
           for (const client of sseClients) { try { client.end(); } catch { /* already gone */ } }
