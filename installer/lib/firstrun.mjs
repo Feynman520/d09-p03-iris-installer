@@ -42,6 +42,8 @@ export function claudeProjectKey(root) {
 // Codex writes the project table name lower-cased, backslashes kept, in
 // single quotes (TOML literal string -- no escaping needed).
 export function codexProjectKey(root) {
+  // 맥: 코덱스는 폴더 경로를 있는 그대로(슬래시 · 대소문자 유지) 적는다.
+  if (process.platform !== 'win32') return String(root).replace(/\/+$/, '') || '/';
   return String(root).replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
 }
 

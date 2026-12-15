@@ -281,6 +281,8 @@ export function desktopIniBytes(root) {
 
 async function applyFolderIcon(ctx, { fs, root, at, place, log, safe }) {
   const out = { ico: null, desktopIni: null, attributes: 'skipped' };
+  // desktop.ini 와 attrib 은 윈도우 탐색기의 것이다 — 맥에서는 폴더 아이콘을 만들지 않는다.
+  if (process.platform !== 'win32') return { ico: 'skipped', desktopIni: 'skipped', attributes: 'skipped' };
 
   const icoDst = safe('_cosmos.ico', () => at('_cosmos.ico'));
   const iniDst = safe('desktop.ini', () => at('desktop.ini'));

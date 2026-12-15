@@ -42,8 +42,15 @@ export const CLEANUP_PERIOD_DAYS = 3650;
 // 훅 스크립트(부품 `hooks`)와 그 이름. `.test.py` 짝은 스크립트 옆에 같이 두되
 // 훅으로 등록하지는 않는다(시험 파일이다).
 // bg-leftover-guard.py(2.0.42)는 클로드 전용 Stop 훅이다 — 코덱스 hooks.json 에는 넣지 않는다.
-export const HOOK_SCRIPTS = ['block-blanket-kill.ps1', 'guard-iris-path.py', 'bg-leftover-guard.py'];
-export const HOOK_EXTRAS = ['block-blanket-kill.test.py', 'guard-iris-path.test.py', 'bg-leftover-guard.test.py'];
+// 맥(윈도우가 아닌 곳)에서만 타는 갈래의 표지. 윈도우에서는 아래 모든 값이 예전 그대로다.
+// 맥 첫 판의 차이: 일괄 종료 막기는 파이썬 판(.py), 경로 보호 훅(guard-iris-path)은 윈도우 경로 전용이라 싣지 않는다.
+const WIN = process.platform === 'win32';
+export const HOOK_SCRIPTS = WIN
+  ? ['block-blanket-kill.ps1', 'guard-iris-path.py', 'bg-leftover-guard.py']
+  : ['block-blanket-kill.py', 'bg-leftover-guard.py'];
+export const HOOK_EXTRAS = WIN
+  ? ['block-blanket-kill.test.py', 'guard-iris-path.test.py', 'bg-leftover-guard.test.py']
+  : ['block-blanket-kill.test.py', 'bg-leftover-guard.test.py'];
 
 // 클로드 플러그인 5종. `part` = 잠금표 부품 id(= 도구 폴더 위치), `name` = 플러그인
 // 이름(`<name>@iris-local` 로 켜진다). document-skills 만 허가서상 내려받기라
@@ -110,9 +117,13 @@ export function toolVersion(ctx, partId) {
   return last || 'unknown';
 }
 
-export const nodeExePath = (root) => path.join(root, '_agent', 'shared', 'tools', 'node', 'node.exe');
-export const pythonShimPath = (root) => path.join(root, '_agent', 'shared', 'shims', 'python.cmd');
-export const venvPythonPath = (root) => path.join(root, '_agent', 'runtime', 'venvs', 'document-mcp', 'Scripts', 'python.exe');
+export const nodeExePath = (root) => (WIN
+  ? path.join(root, '_agent', 'shared', 'tools', 'node', 'node.exe')
+  : path.join(root, '_agent', 'shared', 'tools', 'node', 'bin', 'node'));
+export const pythonShimPath = (root) => path.join(root, '_agent', 'shared', 'shims', WIN ? 'python.cmd' : 'python');
+export const venvPythonPath = (root) => (WIN
+  ? path.join(root, '_agent', 'runtime', 'venvs', 'document-mcp', 'Scripts', 'python.exe')
+  : path.join(root, '_agent', 'runtime', 'venvs', 'document-mcp', 'bin', 'python'));
 export const claudeScriptsDir = (root) => path.join(root, '_agent', 'claude', 'scripts');
 export const checkFreshPath = (root) => path.join(root, '_ontology', 'check_fresh.py');
 export const codexHomeDir = (root) => path.join(root, '_agent', 'codex');
@@ -124,7 +135,7 @@ export const pluginCacheDir = (root, name, version) => path.join(root, '_agent',
 // MCP 설정에는 "실행 폴더" 항목이 없기 때문이다.
 export const playwrightWrapDir = (root) => path.join(root, '_agent', 'shared', 'tools', 'playwright-mcp');
 export const playwrightWorkDir = (root) => path.join(playwrightWrapDir(root), 'work');
-export const playwrightWrapper = (root) => path.join(playwrightWrapDir(root), 'playwright-mcp.cmd');
+export const playwrightWrapper = (root) => path.join(playwrightWrapDir(root), WIN ? 'playwright-mcp.cmd' : 'playwright-mcp.sh');
 
 // ---------------------------------------------------------------------------
 // 작은 유틸
@@ -293,6 +304,8 @@ export function mcpServerSpecs(ctx) {
 
   // 문서 MCP 5종: venv 파이썬 + server.py.
   for (const doc of DOCUMENT_MCPS) {
+    // 맥에는 한컴·오피스 자동화(윈도우 전용 COM)가 없다 — 앱에 기대지 않는 PDF 도구만 등록한다.
+    if (!WIN && doc.app) continue;
     out.push({
       name: doc.name,
       part: doc.part,
@@ -330,7 +343,8 @@ export function relayPaths(ctx) {
   const py = toolDir(ctx, 'python');
   return {
     relayPy: dir ? path.join(dir, 'relay.py') : null,
-    python: py ? path.join(py, 'python.exe') : null,
+    // 맥 첫 판은 MCP 중계기를 쓰지 않는다(직접 연결) — python 을 비워 두면 아래 relaySpecs 가 "직접 연결"로 물러난다.
+    python: py && WIN ? path.join(py, 'python.exe') : null,
   };
 }
 
@@ -504,7 +518,40 @@ export function historicalAuthNoticeCommands(node, script) {
   ];
 }
 
+// 맥의 훅 명령: 기본 셸(sh)에서 `"<파이썬 심>" "<스크립트>" [인자]` 한 줄. 종료 코드는 그대로 넘어간다.
+const shCall = (exe, ...args) => [exe, ...args].map((a) => (/^[A-Za-z0-9_.-]+$/.test(a) ? a : `"${String(a).replace(/(["\\$`])/g, '\\$1')}"`)).join(' ');
+function macClaudeHookGroups(root) {
+  const scripts = claudeScriptsDir(root);
+  const py = pythonShimPath(root);
+  return {
+    PreToolUse: [
+      { matcher: 'Bash', hooks: [{ type: 'command', command: shCall(py, path.join(scripts, 'block-blanket-kill.py')), timeout: 15, statusMessage: '일괄 킬 가드 검사 중' }] },
+    ],
+    SessionStart: [
+      { matcher: 'startup|resume|clear|compact', hooks: [{ type: 'command', command: shCall(py, checkFreshPath(root), '--hook', 'session'), timeout: 30, statusMessage: '온톨로지 신선도 점검' }] },
+    ],
+    Stop: [
+      { hooks: [{ type: 'command', command: shCall(py, path.join(scripts, 'bg-leftover-guard.py')), timeout: 15 }] },
+    ],
+  };
+}
+function macCodexHookConfig(root) {
+  const scripts = claudeScriptsDir(root);
+  const py = pythonShimPath(root);
+  return {
+    hooks: {
+      PreToolUse: [
+        { matcher: 'Bash', hooks: [{ type: 'command', command: shCall(py, path.join(scripts, 'block-blanket-kill.py')), timeout: 15, statusMessage: '일괄 킬 가드 검사 중' }] },
+      ],
+      SessionStart: [
+        { matcher: 'startup|resume|clear|compact', hooks: [{ type: 'command', command: shCall(py, checkFreshPath(root), '--hook', 'session'), timeout: 30, statusMessage: '온톨로지 신선도 점검' }] },
+      ],
+    },
+  };
+}
+
 export function claudeHookGroups(root) {
+  if (!WIN) return macClaudeHookGroups(root);
   const scripts = claudeScriptsDir(root);
   const py = pythonShimPath(root);
   return {
@@ -561,6 +608,7 @@ export function claudeHookGroups(root) {
 // 같은 두 훅이지만 ⓐ 도구 이름이 다르고(`Bash` 만) ⓑ 명령 앞에 파워셸 호출
 // 연산자 `&` 가 붙는다.
 export function codexHookConfig(root) {
+  if (!WIN) return macCodexHookConfig(root);
   const scripts = claudeScriptsDir(root); // 훅 스크립트는 한 벌만 둔다(양쪽이 같은 파일을 부른다)
   const py = pythonShimPath(root);
   return {
@@ -1270,6 +1318,18 @@ export function playwrightWrapperText(ctx) {
   const entry = String(lockField(ctx, 'playwright-mcp', 'entry') ?? 'node_modules/@playwright/mcp/cli.js');
   // dest 는 `_agent/shared/tools/npm/playwright-mcp/<판>` — 래퍼는
   // `_agent\shared\tools\playwright-mcp\` 에 있으므로 `..\` 하나로 tools 에 닿는다.
+  if (!WIN) {
+    // 맥: 같은 일을 하는 셸 스크립트. 브라우저는 맥에 흔한 크롬을 쓴다(엣지 채널은 윈도우 기본 브라우저라서였다).
+    const rel = `${dest.replace(/^_agent\/shared\/tools\//, '')}/${entry}`;
+    return [
+      '#!/bin/sh',
+      'here="$(cd "$(dirname "$0")" && pwd)"',
+      'mkdir -p "$here/work"',
+      'cd "$here/work" || exit 1',
+      `exec "$here/../node/bin/node" "$here/../${rel}" --browser chrome "$@"`,
+      '',
+    ].join('\n');
+  }
   const fromTools = dest.replace(/^_agent\/shared\/tools\//, '').split('/').join('\\');
   const cli = `%~dp0..\\${fromTools}\\${entry.split('/').join('\\')}`;
   return crlf([
@@ -1290,6 +1350,7 @@ function writePlaywrightWrapper(ctx, { fs, root, recorded, note, log }) {
   const same = fs.existsSync(file) && fs.readFileSync(file, 'utf8') === text;
   if (!same) {
     atomicWrite(fs, file, text);
+    if (!WIN) { try { fs.chmodSync(file, 0o755); } catch { /* 실행 권한을 못 주면 ⑨ 검사가 알린다 */ } }
     log('[adapters] 플레이라이트 실행 래퍼를 썼습니다(스냅샷 폴더 고정)');
   }
   note('claude', file);
@@ -1444,7 +1505,7 @@ function writeCodexConfig(ctx, specs, { fs, root, log }) {
   // (UAC·로컬 사용자 생성·방화벽 규칙) 실패하면 "Couldn't set up your sandbox with Administrator permissions"
   // 물음을 띄운다(2026-09-19 실제 사용자 실측). IRIS 세션은 sandbox_mode = danger-full-access 라 샌드박스를
   // 쓰지 않으므로 관리자 설정 자체를 건너뛰게 "unelevated"(제한 토큰 방식)를 미리 적는다. 있으면 손대지 않는다.
-  if (!hasTableKey(text, 'windows', 'sandbox')) {
+  if (WIN && !hasTableKey(text, 'windows', 'sandbox')) {
     const line = 'sandbox = "unelevated"';
     if (hasTable(text, 'windows')) {
       const merged = insertIntoTable(text, 'windows', line);
@@ -1576,7 +1637,7 @@ async function detectApps(ctx, { log }) {
     office: typeof pre.office === 'boolean' ? pre.office : (pre.office?.present ?? null),
     hancom: typeof pre.hancom === 'boolean' ? pre.hancom : (pre.hancom?.present ?? null),
   };
-  if (typeof ctx.run !== 'function') return out;
+  if (typeof ctx.run !== 'function' || !WIN) return out; // 레지스트리는 윈도우에만 있다
 
   const probe = async (keys) => {
     for (const key of keys) {

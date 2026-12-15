@@ -43,7 +43,7 @@ const ID_LINE_RE = /\bid:\s*['"]?([^'",}\s]+)['"]?/;
 export function resolvePython(ctx) {
   const fs = ctx?.fs ?? nodeFs;
   if (ctx?.env?.IRIS_PYTHON) return ctx.env.IRIS_PYTHON;
-  const shim = path.join(ctx.root, '_agent', 'shared', 'shims', 'python.cmd');
+  const shim = path.join(ctx.root, '_agent', 'shared', 'shims', process.platform === 'win32' ? 'python.cmd' : 'python');
   try {
     if (fs.existsSync(shim)) return shim;
   } catch { /* 접근 불가 — PATH 로 폴백 */ }

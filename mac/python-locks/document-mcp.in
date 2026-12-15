@@ -1,0 +1,6 @@
+# Top-level packages for the PDF document MCP server on macOS (Apple silicon, CPython 3.12).
+# Lock: uv pip compile document-mcp.in --python-version 3.12 --python-platform aarch64-apple-darwin --generate-hashes --only-binary :all: -o document-mcp.lock
+mcp==1.28.1
+pypdf[crypto]==6.14.2
+pypdfium2==5.12.1
+Pillow==12.3.0
