@@ -161,6 +161,17 @@ export const CODE_TREES = Object.freeze({
   lib: (rel) => /(^|\/)(AGENTS\.md|CLAUDE\.md)$/.test(rel),
   mac: (rel) => /(^|\/)(AGENTS\.md|CLAUDE\.md|tests)$/.test(rel),
 });
+/** 맥 묶음의 루트 지침 = 윈도우 묶음의 글 + 「맥에서 읽는 법」 절(mac/policy/root-AGENTS.mac.md).
+ *  절은 자기개선 구역 바로 앞에 넣는다. 윈도우 글 자체는 한 글자도 바꾸지 않는다. 묶음 대조 도구가 같은 함수로 기대 값을 만든다. */
+export const ROOT_AGENTS_MARK = '<!-- self-improve:begin';
+export function macRootAgents(winText, notes) {
+  const at = winText.indexOf(ROOT_AGENTS_MARK);
+  if (at === -1 || winText.indexOf(ROOT_AGENTS_MARK, at + 1) !== -1) throw new Error('루트 지침에서 자기개선 구역 표시를 정확히 하나 찾지 못했습니다');
+  const body = String(notes).replace(/\r\n/g, '\n').trim();
+  if (!body.startsWith('## ') || winText.includes(body.split('\n')[0])) throw new Error('맥 안내 절의 제목이 없거나 루트 지침에 이미 들어 있습니다');
+  const eol = winText.includes('\r\n') ? '\r\n' : '\n';
+  return winText.slice(0, at) + body.split('\n').join(eol) + eol + eol + winText.slice(at);
+}
 /** 윈도우 묶음의 훅 가운데 맥 판(mac/hooks)으로 바꿔 싣는 것. */
 export const HOOKS_REPLACED = /^block-blanket-kill\.|^guard-iris-path\./;
 export const TAR_EXE = TAR;
@@ -194,6 +205,8 @@ export async function build(opts) {
   for (const f of fs.readdirSync(hooks)) if (HOOKS_REPLACED.test(f)) fs.rmSync(path.join(hooks, f), { force: true });
   copyTree(path.join(MAC_DIR, 'hooks'), hooks);
   fs.rmSync(path.join(payload, 'policy', '_cosmos.ico'), { force: true });
+  const rootAgents = path.join(payload, 'policy', 'root-AGENTS.md');
+  fs.writeFileSync(rootAgents, macRootAgents(fs.readFileSync(rootAgents, 'utf8'), fs.readFileSync(path.join(MAC_DIR, 'policy', 'root-AGENTS.mac.md'), 'utf8')), 'utf8');
   const add = (idp, part, file) => {
     const abs = path.join(payload, ...String(file).split('/'));
     parts[idp] = { ...part, file, bytes: fs.statSync(abs).size, sha256: sha256File(abs) };

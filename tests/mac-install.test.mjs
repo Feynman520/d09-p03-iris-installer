@@ -11,6 +11,7 @@ import { mergedLock } from '../mac/install.mjs';
 import { CLEAN_VARS, agentShim, gitShim, toolShim, macPathParts, shimsDir, writeMacShims } from '../mac/shims.mjs';
 import { shellMainText, BUNDLE_ID, MARKER } from '../mac/app.mjs';
 import { ORDER, fixExec } from '../mac/stages/unpack.mjs';
+import { macRootAgents, ROOT_AGENTS_MARK } from '../mac/build.mjs';
 
 const REPO = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const read = (...p) => fs.readFileSync(path.join(REPO, ...p), 'utf8');
@@ -136,6 +137,24 @@ test('한 줄 설치: 받은 파일의 지문을 대조한 뒤에만 풀고, 지
   const un = read('mac', 'uninstall.sh');
   assert.match(un, /\.Trash\/IRIS-uninstall-/);
   assert.doesNotMatch(un, /\brm -rf\b/, '지우기 스크립트는 아무것도 영구히 지우지 않는다');
+});
+
+test('맥 묶음의 루트 지침 = 윈도우 글 그대로 + 자기개선 구역 앞의 「맥에서 읽는 법」 절', () => {
+  const win = read('payload-src', 'policy', 'root-AGENTS.md'), notes = read('mac', 'policy', 'root-AGENTS.mac.md');
+  const out = macRootAgents(win, notes);
+  const title = notes.split('\n')[0];
+  assert.match(title, /^## 맥에서 읽는 법/);
+  const at = out.indexOf(title), mark = out.indexOf(ROOT_AGENTS_MARK);
+  assert.ok(at !== -1 && at < mark, '절은 자기개선 구역 앞에 있다');
+  assert.equal(out.slice(0, at), win.slice(0, win.indexOf(ROOT_AGENTS_MARK)), '절 앞의 글은 윈도우 글과 글자까지 같다');
+  assert.equal(out.slice(mark), win.slice(win.indexOf(ROOT_AGENTS_MARK)), '자기개선 구역은 그대로다');
+  assert.equal(out.split('\r').length, win.split('\r').length, '줄끝을 바꾸지 않는다');
+  assert.ok(notes.trim().split('\n').length <= 10, '맥 안내 절은 열 줄을 넘지 않는다(읽히지 않는 규칙은 규칙이 아니다)');
+  assert.doesNotMatch(notes, /\/Users\/|C:\\/, '설치 경로 원문을 적지 않는다');
+  assert.throws(() => macRootAgents(out, notes), '이미 들어 있으면 두 번 넣지 않는다');
+  assert.throws(() => macRootAgents(win.replace(ROOT_AGENTS_MARK, '<!-- x'), notes), '구역 표시가 없으면 멈춘다');
+  const crlf = macRootAgents(win.replace(/\n/g, '\r\n'), notes);
+  assert.ok(!/[^\r]\n/.test(crlf), '윈도우 글이 CRLF 면 절도 CRLF 로 넣는다');
 });
 
 test('GitHub 작업 파일은 읽기 권한만 갖고, 릴리스를 만들거나 고치지 않는다', () => {

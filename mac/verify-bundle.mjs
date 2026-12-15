@@ -20,7 +20,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { CODE_TREES, HOOKS_REPLACED, extractWinZip, sha256File, tarExtract, tarRead } from './build.mjs';
+import { CODE_TREES, HOOKS_REPLACED, extractWinZip, macRootAgents, sha256File, tarExtract, tarRead } from './build.mjs';
 
 const MAC_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.dirname(MAC_DIR);
@@ -214,6 +214,12 @@ export async function verify(opts, { log = console.log } = {}) {
         want.set(rel, `sha:${sha256File(path.join(winPayload, dir, ...r.split('/')))}`);
       }
       for (const [p, v] of hookBlobs) want.set(p, v);
+      // 루트 지침만은 윈도우 글 + 「맥에서 읽는 법」 절이다(build.mjs macRootAgents). 절의 글은 묶음의 mac/ 폴더 것 — 그 폴더는 위에서 커밋과 견줬다.
+      try {
+        const winRoot = fs.readFileSync(path.join(winPayload, 'policy', 'root-AGENTS.md'), 'utf8');
+        const notes = fs.readFileSync(path.join(stage, 'mac', 'policy', 'root-AGENTS.mac.md'), 'utf8');
+        want.set('policy/root-AGENTS.md', `sha:${createHash('sha256').update(Buffer.from(macRootAgents(winRoot, notes), 'utf8')).digest('hex')}`);
+      } catch (e) { want.set('policy/root-AGENTS.md', `sha:(기대 값을 만들지 못함 — ${e.message})`); }
       const got = new Map();
       for (const dir of ['policy', 'setup']) for (const r of (fs.existsSync(path.join(payload, dir)) ? walk(path.join(payload, dir)) : [])) {
         const rel = `${dir}/${r}`; const abs = path.join(payload, dir, ...r.split('/'));
