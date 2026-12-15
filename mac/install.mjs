@@ -53,12 +53,12 @@ export function runningDaemon(root) {
 }
 
 /** 업데이트 뒤 창을 다시 띄운다. 사용자가 창 없이 남지 않게, 설치가 실패했어도 부른다. */
-function reopenApp(root, out) {
+function reopenApp(root, out, again = true) {
   const recorded = readReceipt(root)?.setup?.relay?.recorded?.app?.path;
   const candidates = [recorded, '/Applications/IRIS.app', path.join(os.homedir(), 'Applications', 'IRIS.app')];
   const appPath = candidates.find((p) => p && fs.existsSync(path.join(p, 'Contents', 'Resources', 'app', 'iris-app.json')));
   if (!appPath) { out('IRIS 앱을 찾지 못해 다시 열지 못했습니다.'); return false; }
-  try { spawn('/usr/bin/open', [appPath], { detached: true, stdio: 'ignore' }).unref(); out(`IRIS 앱을 다시 엽니다: ${appPath}`); return true; }
+  try { spawn('/usr/bin/open', [appPath], { detached: true, stdio: 'ignore' }).unref(); out(`IRIS 앱을 ${again ? '다시 ' : ''}엽니다: ${appPath}`); return true; }
   catch (e) { out(`IRIS 앱을 다시 열지 못했습니다: ${e?.message ?? e}`); return false; }
 }
 
@@ -144,7 +144,7 @@ export async function main(argv = process.argv.slice(2), { out = console.log } =
     fs.chmodSync(dst, 0o755);
     out(`지우는 방법: sh "${dst}"`);
   } catch (e) { out(`지우기 스크립트를 놓지 못했습니다: ${e?.message ?? e}`); }
-  if (args.auto || args.open) reopenApp(root, out);
+  if (args.auto || args.open) reopenApp(root, out, args.auto === true);
   return 0;
 }
 

@@ -43,6 +43,11 @@ if [ "$ALL" = "1" ]; then
   say ""
   say "IRIS 폴더 전체를 휴지통으로 옮겼습니다. 되돌리려면 휴지통에서 꺼내면 됩니다."
   say "클로드 로그인 정보는 맥의 키체인에 남아 있습니다. 지우려면 '키체인 접근' 앱에서 'Claude Code' 로 찾아 지워 주세요."
+  gate="$HOME/Library/Application Support/IRIS"
+  if [ -d "$gate" ]; then
+    say "계정마다 따로 둔 로그인 폴더는 그대로 남아 있습니다: $gate"
+    say "다시 설치하면 이어서 쓰고, 필요 없으면 그 폴더를 휴지통으로 옮기면 됩니다."
+  fi
   exit 0
 fi
 
