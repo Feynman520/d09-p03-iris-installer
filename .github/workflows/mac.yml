@@ -16,6 +16,11 @@ on:
         description: "Branch or tag of the window repository"
         required: false
         default: "mac-port"
+      upload:
+        description: "Keep the built bundle as a workflow artifact for 3 days (the release tool on the maintainer's PC downloads, compares and signs it)"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -51,6 +56,7 @@ jobs:
           node --version
 
       - name: Windows bundle (the common parts come from it)
+        id: win
         env:
           GH_TOKEN: ${{ github.token }}
           WIN_TAG: ${{ inputs.win_tag }}
@@ -60,6 +66,7 @@ jobs:
             tag="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 30 --json tagName,createdAt --jq 'sort_by(.createdAt) | last | .tagName')"
           fi
           echo "using the Windows bundle of release $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
           mkdir -p "$RUNNER_TEMP/win"
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern 'IRIS-Setup_v*.zip' --dir "$RUNNER_TEMP/win"
           ls -l "$RUNNER_TEMP/win"
@@ -67,4 +74,31 @@ jobs:
       - name: Build, install, check, uninstall
         run: |
           zip="$(ls "$RUNNER_TEMP"/win/IRIS-Setup_v*.zip | head -1)"
-          sh mac/ci.sh --win-zip "$zip" --face-dir "$GITHUB_WORKSPACE/_face" --work "$RUNNER_TEMP/iris-ci"
+          sh mac/ci.sh --win-zip "$zip" --face-dir "$GITHUB_WORKSPACE/_face" --work "$RUNNER_TEMP/iris-ci" --keep
+
+      # Only when started by hand with "upload". The artifact is not a release: the maintainer's release tool downloads it,
+      # compares it with the repositories (mac/verify-bundle.mjs) and signs it before anything is published.
+      - name: Bundle facts
+        if: ${{ inputs.upload }}
+        env:
+          WIN_TAG: ${{ steps.win.outputs.tag }}
+        run: |
+          out="$RUNNER_TEMP/iris-ci/out"
+          bundle="$(ls "$out"/IRIS-Setup-mac-arm64_v*.tar.gz | head -1)"
+          printf '{\n  "bundle": "%s",\n  "installerCommit": "%s",\n  "faceCommit": "%s",\n  "winTag": "%s"\n}\n' \
+            "$(basename "$bundle")" "$GITHUB_SHA" "$(git -C "$GITHUB_WORKSPACE/_face" rev-parse HEAD)" "$WIN_TAG" > "$out/build-info.json"
+          cat "$out/build-info.json"
+          cat "$bundle.sha256"
+
+      - name: Keep the bundle (3 days)
+        if: ${{ inputs.upload }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: iris-mac-bundle
+          path: |
+            ${{ runner.temp }}/iris-ci/out/IRIS-Setup-mac-arm64_v*.tar.gz
+            ${{ runner.temp }}/iris-ci/out/IRIS-Setup-mac-arm64_v*.tar.gz.sha256
+            ${{ runner.temp }}/iris-ci/out/build-info.json
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
