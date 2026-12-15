@@ -4,7 +4,7 @@
 # It unpacks the bundled Node.js into a temporary folder (removed at the end) and runs mac/install.mjs with it.
 # Nothing is installed outside the IRIS folder (default: ~/IRIS) and the IRIS app in the Applications folder.
 set -e
-here="$(cd "$(dirname "$0")" && pwd)"
+here="$(cd "$(dirname "$0")" && pwd -P)"
 bundle="$(dirname "$here")"
 
 if [ "$(uname -s)" != "Darwin" ] || [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" != "1" ]; then
@@ -24,7 +24,7 @@ trap 'rm -rf "$tmp"' EXIT INT TERM
 /usr/bin/tar -xzf "$node_tar" -C "$tmp" --strip-components 1
 # Run natively on Apple silicon even when this shell was started under Rosetta.
 if [ "$(uname -m)" = "arm64" ]; then
-  "$tmp/bin/node" "$here/install.mjs" "$@"
+  "$tmp/bin/node" "$here/install.mjs" ${1+"$@"}
 else
-  /usr/bin/arch -arm64 "$tmp/bin/node" "$here/install.mjs" "$@"
+  /usr/bin/arch -arm64 "$tmp/bin/node" "$here/install.mjs" ${1+"$@"}
 fi

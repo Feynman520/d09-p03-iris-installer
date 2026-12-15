@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { runSetup, STAGES, stageLabel } from '../installer/setup/engine.mjs';
 import { newReceiptV2, readReceipt, writeReceipt } from '../installer/lib/receipt.mjs';
 import { run as runExe } from '../lib/run.mjs';
@@ -36,8 +36,20 @@ function parseArgs(argv) {
     else if (a === '--no-app') out.noApp = true;
     else if (a === '--quiet') out.quiet = true;
     else if (a === '--auto') out.auto = true; // 업데이트 적용 도구가 부른다 — 끝나면(실패해도) IRIS 앱을 다시 연다
+    else if (a === '--open') out.open = true; // 한 줄 설치가 부른다 — 설치가 잘 끝났을 때만 IRIS 앱을 연다
   }
   return out;
+}
+
+/** 이 폴더의 IRIS 가 지금 돌고 있으면 그 데몬의 PID, 아니면 null. 도는 프로그램의 파일을 바꿔 끼우지 않으려고 본다. */
+export function runningDaemon(root) {
+  try {
+    const face = path.join(root, '_agent', 'shared', 'tools', 'face');
+    const pid = Number(String(fs.readFileSync(path.join(face, 'state', 'daemon.pid'), 'utf8')).replace(/\D/g, ''));
+    if (!pid) return null;
+    const r = spawnSync('/bin/ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' });
+    return String(r.stdout || '').includes(path.join(face, 'daemon', 'server.mjs')) ? pid : null;
+  } catch { return null; }
 }
 
 /** 업데이트 뒤 창을 다시 띄운다. 사용자가 창 없이 남지 않게, 설치가 실패했어도 부른다. */
@@ -81,6 +93,12 @@ export async function main(argv = process.argv.slice(2), { out = console.log } =
   fs.mkdirSync(root, { recursive: true });
   const name = path.basename(root);
   let receipt = readReceipt(root);
+  const already = receipt?.macInstall?.version === fullManifest.package.version && receipt?.macInstall?.fingerprint === (manifest?.contentFingerprint ?? null);
+  if (!already && runningDaemon(root)) {
+    out('IRIS 가 실행 중입니다. IRIS 를 끝낸 뒤(창의 전원 단추 또는 Cmd+Q) 같은 명령을 다시 실행해 주세요.');
+    out('실행 중인 프로그램의 파일은 바꾸지 않았습니다.');
+    return 4;
+  }
   if (!receipt) { receipt = newReceiptV2({ root, name, manifest: fullManifest, createdBy: 'mac-installer' }); receipt.platform = 'darwin-arm64'; writeReceipt(root, receipt); }
   else { receipt.package = { ...(receipt.package ?? {}), version: fullManifest.package.version, built: fullManifest.built ?? receipt.package?.built ?? null }; receipt.platform = 'darwin-arm64'; }
   // 새 판을 얹을 때는 모든 단계를 다시 돈다(단계마다 이미 있는 것은 스스로 건너뛴다). 같은 판에서 실패 뒤 다시 돌릴 때만 끝난 단계를 건너뛴다.
@@ -119,10 +137,20 @@ export async function main(argv = process.argv.slice(2), { out = console.log } =
   out('설치가 끝났습니다.');
   if (app?.path && app.status !== 'foreign' && app.status !== 'skipped') out(`IRIS 앱: ${app.path}`);
   for (const p of result.pending ?? []) out(`  나중에 준비되는 기능: ${p.capability} — ${p.reason}`);
-  if (args.auto) reopenApp(root, out);
+  // 지우는 방법을 설치 폴더 안에 둔다(묶음은 임시 폴더라 설치 뒤 사라진다).
+  try {
+    const dst = path.join(root, '_agent', 'setup', 'uninstall.sh');
+    fs.copyFileSync(path.join(MAC_DIR, 'uninstall.sh'), dst);
+    fs.chmodSync(dst, 0o755);
+    out(`지우는 방법: sh "${dst}"`);
+  } catch (e) { out(`지우기 스크립트를 놓지 못했습니다: ${e?.message ?? e}`); }
+  if (args.auto || args.open) reopenApp(root, out);
   return 0;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// 맥의 임시 폴더(/var/folders/…)는 /private/var 로 이어진 길이라, 받은 경로와 실제 경로의 글자가 다르다 — 실제 경로끼리 견준다.
+// (글자로만 견주면 한 줄 설치에서 이 파일이 아무 일도 하지 않고 조용히 끝난다 — 2026-12-16 맥미니 실측.)
+const realOf = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+if (process.argv[1] && realOf(process.argv[1]) === realOf(fileURLToPath(import.meta.url))) {
   main().then((code) => process.exit(code), (e) => { console.error(e?.stack ?? String(e)); process.exit(1); });
 }

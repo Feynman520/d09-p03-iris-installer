@@ -235,6 +235,7 @@ export async function build(opts) {
   return { file: outFile, sha256: sum, manifest };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const realOf = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+if (process.argv[1] && realOf(process.argv[1]) === realOf(fileURLToPath(import.meta.url))) {
   build(parseArgs(process.argv.slice(2))).catch((e) => { console.error(`묶음 만들기 실패: ${e?.message ?? e}`); process.exit(1); });
 }

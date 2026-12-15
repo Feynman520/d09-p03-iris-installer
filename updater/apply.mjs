@@ -24,7 +24,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
+import { pathToFileURL, fileURLToPath } from 'node:url';
 
 // ---------------------------------------------------------------------------
 // paths
@@ -811,8 +811,15 @@ export function parseArgs(argv) {
   return args;
 }
 
+// On the Mac the same file can be reached by two spellings (a folder that is a
+// link, e.g. /var -> /private/var): Node loads the real one, so compare real
+// paths there too. Without this the updater would start and silently do nothing.
+function macSameFile(a, url) {
+  try { return fs.realpathSync(a) === fs.realpathSync(fileURLToPath(url)); } catch { return false; }
+}
 const isMain = process.argv[1]
-  && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+  && (pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url
+    || (!WIN && macSameFile(process.argv[1], import.meta.url)));
 if (isMain) {
   const args = parseArgs(process.argv.slice(2));
   const plan = readJson(path.resolve(args.plan));
