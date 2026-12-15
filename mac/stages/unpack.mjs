@@ -20,13 +20,13 @@ export const id = 'unpack';
 export const ORDER = [
   'python', 'pyyaml', 'node', 'git', 'uv', 'age', 'electron', 'codex',
   'face', 'superpowers', 'self-improve', 'playwright-mcp', 'pdf-automation', 'document-mcp-wheelhouse',
-  'frontend-design', 'insane-search', 'gen-image', 'agy-hook-bridge', 'hwpx-templates', 'ontology',
+  'frontend-design', 'insane-search', 'gen-image', 'hwpx-templates', 'ontology',
 ];
 // slot = 그 폴더를 통째로 새 판으로 바꾼다 / merge = 여러 부품이 함께 쓰는 폴더에 우리 파일만 놓는다.
-const MERGE = new Set(['gen-image', 'agy-hook-bridge', 'hwpx-templates', 'ontology', 'pyyaml', 'document-mcp-wheelhouse']);
+const MERGE = new Set(['gen-image', 'hwpx-templates', 'ontology', 'pyyaml', 'document-mcp-wheelhouse']);
 const CARRY_OVER = { face: ['state', 'modules'] };
 const EXCLUDE = { face: ['node_modules/electron/dist'] }; // 윈도우용 일렉트론 본체(맥에서는 따로 싣는 맥용을 쓴다)
-const SKIP = new Set(['ontology-spec', 'folder-icon', 'claude']); // 뼈대 단계 몫 · 맥에서는 안 씀 · 내려받기(아래)
+const SKIP = new Set(['ontology-spec', 'folder-icon', 'claude', 'agy-hook-bridge']); // 뼈대 단계 몫 · 맥에서는 안 씀 · 내려받기(아래) · 윈도우용 훅 다리(맥 판은 mac/hooks 에서 훅과 함께 놓인다)
 
 export const statePath = (root) => path.join(root, '_agent', 'setup', 'mac-parts.json');
 const readState = (fs, root) => { try { return JSON.parse(fs.readFileSync(statePath(root), 'utf8')); } catch { return {}; } };
@@ -216,6 +216,25 @@ export async function run(ctx) {
       writeState(fs, root, state);
       recorded.parts.claude = { version: claude.version, dest: claude.dest };
     }
+  }
+
+  // 훅 스크립트: 윈도우에서는 `hooks` 부품이 풀리면서 새 판으로 바뀐다. 맥에는 그 부품이 없으므로 여기서 같은 일을 한다 —
+  // 묶음이 가진 이름의 파일만 새 판으로 바꾸고(내용이 같으면 그대로), 그 폴더의 다른 파일(사용자의 훅)은 건드리지 않는다.
+  const hookSrc = path.join(ctx.payloadDir, 'policy', 'hooks');
+  if (fs.existsSync(hookSrc)) {
+    const hookDst = assertInside(root, path.join(root, '_agent', 'claude', 'scripts'), { fs });
+    ensureDir(hookDst, { fs });
+    const changed = [];
+    for (const name of fs.readdirSync(hookSrc)) {
+      const from = path.join(hookSrc, name), to = path.join(hookDst, name);
+      if (!fs.statSync(from).isFile()) continue;
+      const want = fs.readFileSync(from);
+      let have = null; try { have = fs.readFileSync(to); } catch { /* 없음 */ }
+      if (have && Buffer.compare(have, want) === 0) continue;
+      fs.writeFileSync(to, want);
+      changed.push(name);
+    }
+    if (changed.length) { recorded.hooks = changed; log(`[unpack] 훅 스크립트 ${changed.length}개를 새 판으로 놓음`); }
   }
 
   log(`[unpack] 부품 ${Object.keys(recorded.parts).length}개 설치, ${recorded.skipped.length}개는 이미 같은 판`);

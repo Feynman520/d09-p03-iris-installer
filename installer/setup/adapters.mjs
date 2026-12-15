@@ -43,14 +43,15 @@ export const CLEANUP_PERIOD_DAYS = 3650;
 // 훅으로 등록하지는 않는다(시험 파일이다).
 // bg-leftover-guard.py(2.0.42)는 클로드 전용 Stop 훅이다 — 코덱스 hooks.json 에는 넣지 않는다.
 // 맥(윈도우가 아닌 곳)에서만 타는 갈래의 표지. 윈도우에서는 아래 모든 값이 예전 그대로다.
-// 맥 첫 판의 차이: 일괄 종료 막기는 파이썬 판(.py), 경로 보호 훅(guard-iris-path)은 윈도우 경로 전용이라 싣지 않는다.
+// 맥의 차이: 일괄 종료 막기와 경로 보호 훅은 맥 판(mac/hooks 의 파이썬 파일)이고, 안티그래비티 훅 다리의 맥 판도 가드 옆에 함께 놓는다
+// (윈도우에서는 다리가 따로 된 부품 `agy-hook-bridge` 로 풀린다 — 놓기만 하고 등록하지 않는 것은 같다).
 const WIN = process.platform === 'win32';
 export const HOOK_SCRIPTS = WIN
   ? ['block-blanket-kill.ps1', 'guard-iris-path.py', 'bg-leftover-guard.py']
-  : ['block-blanket-kill.py', 'bg-leftover-guard.py'];
+  : ['block-blanket-kill.py', 'guard-iris-path.py', 'bg-leftover-guard.py'];
 export const HOOK_EXTRAS = WIN
   ? ['block-blanket-kill.test.py', 'guard-iris-path.test.py', 'bg-leftover-guard.test.py']
-  : ['block-blanket-kill.test.py', 'bg-leftover-guard.test.py'];
+  : ['block-blanket-kill.test.py', 'guard-iris-path.test.py', 'bg-leftover-guard.test.py', 'agy-hook-bridge.py', 'agy-hook-bridge.test.py'];
 
 // 클로드 플러그인 5종. `part` = 잠금표 부품 id(= 도구 폴더 위치), `name` = 플러그인
 // 이름(`<name>@iris-local` 로 켜진다). document-skills 만 허가서상 내려받기라
@@ -526,6 +527,7 @@ function macClaudeHookGroups(root) {
   return {
     PreToolUse: [
       { matcher: 'Bash', hooks: [{ type: 'command', command: shCall(py, path.join(scripts, 'block-blanket-kill.py')), timeout: 15, statusMessage: '일괄 킬 가드 검사 중' }] },
+      { matcher: 'Write|Edit|MultiEdit|NotebookEdit|Bash', hooks: [{ type: 'command', command: shCall(py, path.join(scripts, 'guard-iris-path.py')), timeout: 10, statusMessage: 'IRIS 경로 실존 가드 검사 중' }] },
     ],
     SessionStart: [
       { matcher: 'startup|resume|clear|compact', hooks: [{ type: 'command', command: shCall(py, checkFreshPath(root), '--hook', 'session'), timeout: 30, statusMessage: '온톨로지 신선도 점검' }] },
@@ -542,6 +544,7 @@ function macCodexHookConfig(root) {
     hooks: {
       PreToolUse: [
         { matcher: 'Bash', hooks: [{ type: 'command', command: shCall(py, path.join(scripts, 'block-blanket-kill.py')), timeout: 15, statusMessage: '일괄 킬 가드 검사 중' }] },
+        { matcher: 'Bash', hooks: [{ type: 'command', command: shCall(py, path.join(scripts, 'guard-iris-path.py')), timeout: 10, statusMessage: 'IRIS 경로 실존 가드 검사 중' }] },
       ],
       SessionStart: [
         { matcher: 'startup|resume|clear|compact', hooks: [{ type: 'command', command: shCall(py, checkFreshPath(root), '--hook', 'session'), timeout: 30, statusMessage: '온톨로지 신선도 점검' }] },

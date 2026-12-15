@@ -62,6 +62,28 @@ export async function run(ctx) {
     add('hook blocks blanket kill', (await ask('pkill node')) === true && (await ask('ls -la')) === false);
   } else add('hook blocks blanket kill', false, '훅 스크립트 없음');
 
+  // 훅: 경로 가드가 루트의 새 낱개 파일을 막고 작업 폴더 안의 파일은 통과시키는가. 안티그래비티 훅 다리도 같은 물음에 같은 답을 내는가.
+  const scripts = path.join(root, '_agent', 'claude', 'scripts');
+  const guard = path.join(scripts, 'guard-iris-path.py');
+  const bridge = path.join(scripts, 'agy-hook-bridge.py');
+  const feed = async (script, input) => {
+    const r = await ctx.run('/bin/sh', ['-c', `printf '%s' "$IRIS_HOOK_IN" | "${path.join(shims, 'python')}" "${script}"`], { env: { ...env, IRIS_ROOT: root, IRIS_HOOK_IN: JSON.stringify(input) }, timeoutMs: 40000 });
+    return r.code === 0 ? r.out : null;
+  };
+  // 실제로 쓰지 않는다 — 판정만 받는다. 이름은 루트에 둘 수 있는 문서 이름(IRIS-* · AGENTS.md …)에 걸리지 않는 것으로.
+  const stray = path.join(root, 'setup-check-probe.txt');
+  const inside = path.join(root, '_agent', 'setup', 'setup-check-probe.txt');
+  if (fs.existsSync(guard)) {
+    const a = await feed(guard, { tool_name: 'Write', tool_input: { file_path: stray }, cwd: root });
+    const b = await feed(guard, { tool_name: 'Write', tool_input: { file_path: inside }, cwd: root });
+    add('hook guards the root folder', a != null && a.includes('"deny"') && b != null && !b.includes('"deny"'));
+  } else add('hook guards the root folder', false, '훅 스크립트 없음');
+  if (fs.existsSync(bridge)) {
+    const a = await feed(bridge, { toolCall: { name: 'write_file', args: { Path: stray } }, workspacePaths: [root] });
+    const b = await feed(bridge, { toolCall: { name: 'run_command', args: { CommandLine: 'ls', Cwd: root } }, workspacePaths: [root] });
+    add('antigravity hook bridge', a != null && a.includes('"deny"') && b != null && b.includes('"allow"'));
+  } else add('antigravity hook bridge', false, '훅 다리 없음');
+
   // 앱: 만들었으면 서명이 맞는가.
   const app = ctx.receipt?.setup?.relay?.recorded?.app;
   if (app?.path && ['created', 'updated', 'kept'].includes(app.status)) {
