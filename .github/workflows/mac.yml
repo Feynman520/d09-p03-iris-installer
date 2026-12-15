@@ -1,0 +1,70 @@
+name: mac
+
+# Builds the Mac bundle on a GitHub macOS runner, installs it into a scratch folder there and runs the checks (mac/ci.sh).
+# Nothing is published: no release is made or changed by this workflow.
+
+on:
+  push:
+    branches: [mac-port]
+  workflow_dispatch:
+    inputs:
+      win_tag:
+        description: "Release tag whose Windows bundle supplies the common parts (empty = newest release)"
+        required: false
+        default: ""
+      face_ref:
+        description: "Branch or tag of the window repository"
+        required: false
+        default: "mac-port"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bundle:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - name: Installer repository
+        uses: actions/checkout@v4
+
+      - name: Window repository
+        uses: actions/checkout@v4
+        with:
+          repository: Feynman520/d06-p02-iris-face
+          ref: ${{ inputs.face_ref || 'mac-port' }}
+          path: _face
+
+      - name: Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: This Mac
+        run: |
+          sw_vers
+          uname -m
+          node --version
+
+      - name: Windows bundle (the common parts come from it)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WIN_TAG: ${{ inputs.win_tag }}
+        run: |
+          tag="$WIN_TAG"
+          if [ -z "$tag" ]; then
+            tag="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 30 --json tagName,createdAt --jq 'sort_by(.createdAt) | last | .tagName')"
+          fi
+          echo "using the Windows bundle of release $tag"
+          mkdir -p "$RUNNER_TEMP/win"
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern 'IRIS-Setup_v*.zip' --dir "$RUNNER_TEMP/win"
+          ls -l "$RUNNER_TEMP/win"
+
+      - name: Build, install, check, uninstall
+        run: |
+          zip="$(ls "$RUNNER_TEMP"/win/IRIS-Setup_v*.zip | head -1)"
+          sh mac/ci.sh --win-zip "$zip" --face-dir "$GITHUB_WORKSPACE/_face" --work "$RUNNER_TEMP/iris-ci"
