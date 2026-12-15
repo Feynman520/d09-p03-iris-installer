@@ -12,8 +12,8 @@
 // 읽기 전용(GET·HEAD)이고, 버킷에 실제로 있는 파일 이름 모양만 내준다. 이어받기(Range)·조건부 요청(If-None-Match)을 지원한다.
 // 배포 = `node build/mirror-worker-deploy.mjs` (P02 저장소 루트에서). 시험 = tests/mirror-worker.test.mjs.
 
-/** 내줄 수 있는 이름: 설치 패키지 zip, 부품(iris-face·iris-messenger …) zip, 각각의 .sha256·.sha256.sig, latest.json. */
-export const ALLOWED_KEY = /^(?:(?:IRIS-Setup_[A-Za-z0-9._-]+|iris-[a-z0-9-]+-v\d+\.\d+\.\d+[A-Za-z0-9._-]*)\.zip(?:\.sha256(?:\.sig)?)?|latest\.json)$/;
+/** 내줄 수 있는 이름: 설치 패키지 zip, 맥 설치 묶음 tar.gz(2026-12-16), 부품(iris-face·iris-messenger …) zip, 각각의 .sha256·.sha256.sig, latest.json. */
+export const ALLOWED_KEY = /^(?:(?:(?:IRIS-Setup_[A-Za-z0-9._-]+|iris-[a-z0-9-]+-v\d+\.\d+\.\d+[A-Za-z0-9._-]*)\.zip|IRIS-Setup-mac-arm64_v\d+\.\d+\.\d+_\d{4}-\d{2}-\d{2}\.tar\.gz)(?:\.sha256(?:\.sig)?)?|latest\.json)$/;
 
 export function keyFromUrl(url) {
   let key;
@@ -33,7 +33,7 @@ function baseHeaders(key, obj) {
     if (!headers.has('content-type')) headers.set('content-type', 'application/json; charset=utf-8');
   } else {
     headers.set('cache-control', 'public, max-age=3600');
-    if (key.endsWith('.zip')) headers.set('content-disposition', `attachment; filename="${key}"`);
+    if (key.endsWith('.zip') || key.endsWith('.tar.gz')) headers.set('content-disposition', `attachment; filename="${key}"`);
   }
   return headers;
 }

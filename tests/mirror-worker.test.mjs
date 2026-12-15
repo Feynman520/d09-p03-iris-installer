@@ -34,8 +34,10 @@ const req = (p, init) => new Request(`${BASE}/${p}`, init);
 
 test('only real mirror file names are allowed', () => {
   for (const ok of ['IRIS-Setup_v2.0.54_2026-11-04.zip', 'IRIS-Setup_v2.0.54_2026-11-04.zip.sha256', 'IRIS-Setup_v2.0.54_2026-11-04.zip.sha256.sig',
-    'iris-face-v2.98.0.zip', 'iris-face-v2.98.0.zip.sha256', 'iris-messenger-v0.4.3.zip.sha256.sig', 'latest.json']) assert.ok(ALLOWED_KEY.test(ok), ok);
-  for (const bad of ['', 'index.html', 'secret.txt', '../latest.json', 'a/latest.json', 'IRIS-Setup_v1.zip.exe', 'iris-face.zip', 'latest.json.bak', 'IRIS-Setup_ x.zip'])
+    'iris-face-v2.98.0.zip', 'iris-face-v2.98.0.zip.sha256', 'iris-messenger-v0.4.3.zip.sha256.sig', 'latest.json',
+    'IRIS-Setup-mac-arm64_v2.0.73_2026-12-16.tar.gz', 'IRIS-Setup-mac-arm64_v2.0.73_2026-12-16.tar.gz.sha256', 'IRIS-Setup-mac-arm64_v2.0.73_2026-12-16.tar.gz.sha256.sig']) assert.ok(ALLOWED_KEY.test(ok), ok);
+  for (const bad of ['', 'index.html', 'secret.txt', '../latest.json', 'a/latest.json', 'IRIS-Setup_v1.zip.exe', 'iris-face.zip', 'latest.json.bak', 'IRIS-Setup_ x.zip',
+    'IRIS-Setup-mac-arm64_v2.0.73_2026-12-16.tar.gz.sh', 'IRIS-Setup-mac-x64_v2.0.73_2026-12-16.tar.gz', 'IRIS-Setup-mac-arm64_latest.tar.gz', 'x.tar.gz', 'IRIS-Setup-mac-arm64_v2.0.73_2026-12-16.tar'])
     assert.equal(ALLOWED_KEY.test(bad), false, bad);
   assert.equal(keyFromUrl(`${BASE}/..%2Flatest.json`), null);
   assert.equal(keyFromUrl(`${BASE}/latest.json`), 'latest.json');
