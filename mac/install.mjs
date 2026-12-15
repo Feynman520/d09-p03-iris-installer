@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process';
 import { runSetup, STAGES, stageLabel } from '../installer/setup/engine.mjs';
 import { newReceiptV2, readReceipt, writeReceipt } from '../installer/lib/receipt.mjs';
 import { run as runExe } from '../lib/run.mjs';
@@ -34,8 +35,19 @@ function parseArgs(argv) {
     else if (a === '--offline') out.offline = true;
     else if (a === '--no-app') out.noApp = true;
     else if (a === '--quiet') out.quiet = true;
+    else if (a === '--auto') out.auto = true; // 업데이트 적용 도구가 부른다 — 끝나면(실패해도) IRIS 앱을 다시 연다
   }
   return out;
+}
+
+/** 업데이트 뒤 창을 다시 띄운다. 사용자가 창 없이 남지 않게, 설치가 실패했어도 부른다. */
+function reopenApp(root, out) {
+  const recorded = readReceipt(root)?.setup?.relay?.recorded?.app?.path;
+  const candidates = [recorded, '/Applications/IRIS.app', path.join(os.homedir(), 'Applications', 'IRIS.app')];
+  const appPath = candidates.find((p) => p && fs.existsSync(path.join(p, 'Contents', 'Resources', 'app', 'iris-app.json')));
+  if (!appPath) { out('IRIS 앱을 찾지 못해 다시 열지 못했습니다.'); return false; }
+  try { spawn('/usr/bin/open', [appPath], { detached: true, stdio: 'ignore' }).unref(); out(`IRIS 앱을 다시 엽니다: ${appPath}`); return true; }
+  catch (e) { out(`IRIS 앱을 다시 열지 못했습니다: ${e?.message ?? e}`); return false; }
 }
 
 const readJson = (file) => { const s = fs.readFileSync(file, 'utf8'); return JSON.parse(s.charCodeAt(0) === 0xFEFF ? s.slice(1) : s); };
@@ -99,6 +111,7 @@ export async function main(argv = process.argv.slice(2), { out = console.log } =
     out(`설치가 멈췄습니다: ${result.failed?.message ?? '알 수 없는 오류'} (${result.failed?.code ?? ''})`);
     out(`자세한 기록: ${path.join(root, '_agent', 'setup', 'setup.log')}`);
     out('만든 것은 지우지 않았습니다. 원인을 고친 뒤 같은 명령을 다시 실행하면 멈춘 단계부터 이어 갑니다.');
+    if (args.auto) reopenApp(root, out);
     return 1;
   }
   const app = result.stages?.relay?.recorded?.app ?? readReceipt(root)?.setup?.relay?.recorded?.app;
@@ -106,6 +119,7 @@ export async function main(argv = process.argv.slice(2), { out = console.log } =
   out('설치가 끝났습니다.');
   if (app?.path && app.status !== 'foreign' && app.status !== 'skipped') out(`IRIS 앱: ${app.path}`);
   for (const p of result.pending ?? []) out(`  나중에 준비되는 기능: ${p.capability} — ${p.reason}`);
+  if (args.auto) reopenApp(root, out);
   return 0;
 }
 

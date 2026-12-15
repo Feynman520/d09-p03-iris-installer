@@ -193,6 +193,16 @@ export async function build(opts) {
     add('face', { kind: 'tar', version: faceVersion, strip: 0, fixExec: true, dest: facePart.dest, license: facePart.license ?? 'MIT' }, file);
   }
 
+  // 업데이트 적용 도구(창이 꺼진 사이에 새 판을 바꿔 끼우는 프로그램). 비서 CLI 를 올리는 도구(agents.mjs)는 윈도우 전용이라 싣지 않는다.
+  {
+    const up = path.join(work, 'updater');
+    fs.mkdirSync(up, { recursive: true });
+    fs.copyFileSync(path.join(REPO, 'updater', 'apply.mjs'), path.join(up, 'apply.mjs'));
+    const file = 'updater/iris-updater-mac.tar.gz';
+    tarDir(up, path.join(payload, ...file.split('/')));
+    add('updater', { kind: 'tar', version, strip: 0, dest: '_agent/shared/tools/updater', license: 'MIT' }, file);
+  }
+
   log('④ 맥 전용 부품');
   for (const [idp, part] of Object.entries(macLock.parts)) {
     if (part.kind === 'download') { parts[idp] = { ...part }; continue; }

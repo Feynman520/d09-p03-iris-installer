@@ -233,6 +233,62 @@ export async function waitForDaemonStop({
 
 const COMSPEC = process.env.ComSpec || 'C:\\Windows\\System32\\cmd.exe';
 
+// ---------------------------------------------------------------------------
+// macOS (2026-12-16). Nothing below this banner runs on Windows: every caller
+// checks WIN first, so the Windows paths in this file are byte-for-byte what
+// they were.
+// ---------------------------------------------------------------------------
+const WIN = process.platform === 'win32';
+
+// On the Mac the window's Electron lives in its own slot (tools/electron) and
+// Face is shipped with production dependencies only -- so `--omit=dev` here
+// is what keeps the installed set equal to the shipped one (the opposite of
+// the Windows note below, for the same reason). npm is run with the bundled
+// Node directly; there is no wrapper script to go through.
+export function macNpmInstall({ cwd, nodeDir, spawnFn = spawn }) {
+  const node = path.join(nodeDir, 'bin', 'node');
+  const cli = path.join(nodeDir, 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js');
+  const env = { ...process.env, PATH: `${path.join(nodeDir, 'bin')}:${process.env.PATH ?? '/usr/bin:/bin'}` };
+  return new Promise((resolve) => {
+    const child = spawnFn(node, [cli, 'ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    let err = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { err += d; });
+    const t = setTimeout(() => child.kill(), 600000);
+    child.on('close', (code) => {
+      clearTimeout(t);
+      // node-pty's helper ships without its execute bit; without it no terminal can start.
+      if (code === 0) macFixPtyHelper(cwd);
+      resolve({ code, out: out.trim(), err: err.trim() });
+    });
+    child.on('error', (e) => { clearTimeout(t); resolve({ code: -1, out: '', err: e.message }); });
+  });
+}
+
+export function macFixPtyHelper(faceDir) {
+  const pre = path.join(faceDir, 'node_modules', 'node-pty', 'prebuilds');
+  let n = 0;
+  try {
+    for (const d of fs.readdirSync(pre)) {
+      const helper = path.join(pre, d, 'spawn-helper');
+      if (fs.existsSync(helper)) { fs.chmodSync(helper, 0o755); n += 1; }
+    }
+  } catch { /* no prebuilds folder: nothing to fix */ }
+  return n;
+}
+
+// The IRIS app the installer built (recorded by its "relay" stage), else the
+// usual places.
+export function macAppPath(root) {
+  const fromReceipt = readJson(receiptPath(root))?.setup?.relay?.recorded?.app?.path;
+  const home = process.env.HOME || '';
+  for (const p of [fromReceipt, '/Applications/IRIS.app', home && path.join(home, 'Applications', 'IRIS.app')]) {
+    if (p && fs.existsSync(path.join(p, 'Contents', 'Resources', 'app', 'iris-app.json'))) return p;
+  }
+  return null;
+}
+
 // Same shape as installer/lib/install.mjs's runWrapper(): Node 24 refuses to
 // spawn a .cmd without a shell, and `shell: true` would re-quote the
 // arguments, so the npm wrapper goes through cmd.exe with a hand-built
@@ -246,6 +302,7 @@ const COMSPEC = process.env.ComSpec || 'C:\\Windows\\System32\\cmd.exe';
 // set. The two must always install the same dependency set (2026-09-14
 // review, found in a live end-to-end test).
 export function defaultNpmInstall({ npmCmd, cwd, nodeDir, spawnFn = spawn }) {
+  if (!WIN) return macNpmInstall({ cwd, nodeDir, spawnFn });
   const line = `""${npmCmd}" ci"`;
   const env = { ...process.env };
   if (nodeDir) env.PATH = `${nodeDir};${env.PATH ?? ''}`;
@@ -364,7 +421,7 @@ export async function applyFaceItem({
       }
     } else {
       const nodeDir = path.join(tools, 'node');
-      const npmCmd = path.join(nodeDir, 'npm.cmd');
+      const npmCmd = WIN ? path.join(nodeDir, 'npm.cmd') : path.join(nodeDir, 'bin', 'npm');
       log('face: package-lock.json changed (or no previous node_modules) -> npm ci');
       try {
         npm = await npmInstall({ npmCmd, cwd: slot, nodeDir });
@@ -464,7 +521,7 @@ export function applyPackageItem({
   root, dir, spawnFn = spawn, log = () => {},
   packageSchema = PACKAGE_SCHEMA, downloadUrl = REINSTALL_URL,
 }) {
-  const cmd = path.join(dir, 'IRIS-설치.cmd');
+  const cmd = WIN ? path.join(dir, 'IRIS-설치.cmd') : path.join(dir, 'mac', 'install.sh');
   if (!fs.existsSync(cmd)) return { ok: false, reason: 'installer-cmd-missing', detail: cmd };
 
   // 구조 변경 판정: 영수증 schema(없으면 1)와 새 판 schema를 비교해 다르면
@@ -489,6 +546,20 @@ export function applyPackageItem({
   // fall back to its hardcoded default and update a soul nobody asked about
   // -- which is exactly what a rehearsal soul is (2026-09-14 review).
   const soulName = path.basename(root);
+  if (!WIN) {
+    // The Mac installer takes the folder itself, and `--auto` makes it open the
+    // IRIS app again when it is done (whether or not it succeeded).
+    try {
+      const child = spawnFn('/bin/sh', [cmd, '--root', root, '--auto'], {
+        cwd: dir, detached: true, stdio: 'ignore', env: { ...process.env, IRIS_INSTALLER_AUTO: '1' },
+      });
+      child.unref?.();
+      log(`package: started ${cmd} (pid ${child.pid}) --root ${root} --auto`);
+      return { ok: true, pid: child.pid };
+    } catch (err) {
+      return { ok: false, reason: 'installer-spawn-failed', detail: String(err?.message ?? err) };
+    }
+  }
   try {
     const child = spawnFn(COMSPEC, ['/d', '/s', '/c', `""${cmd}" --auto"`], {
       cwd: dir,
@@ -517,8 +588,21 @@ export function applyPackageItem({
 export function relaunchFace({ root, spawnFn = spawn, log = () => {} }) {
   const faceDir = faceDirFor(root);
   const vbs = path.join(faceDir, 'launch-hidden.vbs');
-  const nodeExe = path.join(toolsDir(root), 'node', 'node.exe');
+  const nodeExe = WIN ? path.join(toolsDir(root), 'node', 'node.exe') : path.join(toolsDir(root), 'node', 'bin', 'node');
   try {
+    if (!WIN) {
+      const appPath = macAppPath(root);
+      if (appPath) {
+        const child = spawnFn('/usr/bin/open', [appPath], { detached: true, stdio: 'ignore' });
+        child.unref?.();
+        log(`relaunch: open ${appPath} (pid ${child.pid})`);
+        return { ok: true, how: 'open', pid: child.pid };
+      }
+      const child = spawnFn(nodeExe, [path.join(faceDir, 'launch.mjs')], { cwd: faceDir, detached: true, stdio: 'ignore' });
+      child.unref?.();
+      log(`relaunch: node launch.mjs (pid ${child.pid}) -- no IRIS.app found`);
+      return { ok: true, how: 'node', pid: child.pid };
+    }
     if (fs.existsSync(vbs)) {
       // The .vbs runs IRIS_FACE_NODE, else a bare "node" from PATH -- which a
       // process started before the install may not have (2026-09-23 fresh PCs:
