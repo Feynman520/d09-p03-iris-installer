@@ -20,7 +20,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { CODE_TREES, HOOKS_REPLACED, TAR_EXE, extractWinZip, sha256File } from './build.mjs';
+import { CODE_TREES, HOOKS_REPLACED, extractWinZip, sha256File, tarExtract, tarRead } from './build.mjs';
 
 const MAC_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.dirname(MAC_DIR);
@@ -108,12 +108,13 @@ function treeAt(repo, ref, paths = []) {
   }
   return map;
 }
-function tar(args, opts = {}) {
-  const r = spawnSync(TAR_EXE, args, { encoding: 'buffer', maxBuffer: 256 << 20, windowsHide: true, ...opts });
-  if (r.status !== 0) throw new Error(`tar ${args.slice(0, 3).join(' ')} → ${r.status}: ${String(r.stderr || r.error?.message || '').slice(-400)}`);
-  return r.stdout;
+// 저장소가 윈도우 줄끝(CRLF)으로 꺼내도록 정해 둔 윈도우 스크립트. 저장된 내용은 LF 이므로 LF 로 되돌려 견준다.
+export const WIN_SCRIPT = /\.(cmd|bat|ps1|vbs)$/i;
+export function blobOfFile(file) {
+  let buf = fs.readFileSync(file);
+  if (WIN_SCRIPT.test(file)) buf = Buffer.from(buf.toString('latin1').replace(/\r\n/g, '\n'), 'latin1');
+  return blobSha(buf);
 }
-const blobOfFile = (file) => blobSha(fs.readFileSync(file));
 
 export async function verify(opts, { log = console.log } = {}) {
   const bundle = path.resolve(String(opts.bundle));
@@ -138,7 +139,7 @@ export async function verify(opts, { log = console.log } = {}) {
 
     // ② 맨 위 · 설치 프로그램 코드
     fs.rmSync(stage, { recursive: true, force: true }); fs.mkdirSync(stage, { recursive: true });
-    tar(['-xzf', bundle, '-C', stage]);
+    tarExtract(bundle, stage);
     const top = fs.readdirSync(stage).sort();
     judge('묶음의 맨 위에는 정해진 것만 있다', top.join() === TOP_LEVEL.join() ? [] : [`있는 것: ${top.join(', ')}`, `있어야 할 것: ${TOP_LEVEL.join(', ')}`]);
     const tree = treeAt(REPO, ref, [...Object.keys(CODE_TREES), 'lock.json', 'updater/apply.mjs']);
@@ -187,7 +188,7 @@ export async function verify(opts, { log = console.log } = {}) {
     judge('맥 부품의 sha256 · 판 = 맥 고정표', pinProblems);
     const codex = macLock.parts.codex;
     if (codex?.kind === 'npm-prefix' && manifest.parts.codex?.file) {
-      const inner = JSON.parse(tar(['-xzOf', path.join(payload, ...manifest.parts.codex.file.split('/')), './node_modules/.package-lock.json']).toString('utf8'));
+      const inner = JSON.parse(tarRead(path.join(payload, ...manifest.parts.codex.file.split('/')), ['-xzO', './node_modules/.package-lock.json']).toString('utf8'));
       const got = inner.packages?.[`node_modules/${codex.npm}`];
       judge(`코덱스: npm 이 받은 묶음의 integrity · 판 = 고정표 (${codex.version})`, got?.integrity === codex.integrity && got?.version === codex.version ? [] : [`받은 것: ${got?.version} ${got?.integrity}`]);
     }
@@ -225,7 +226,7 @@ export async function verify(opts, { log = console.log } = {}) {
     const faceFile = manifest.parts.face?.file ? path.join(payload, ...manifest.parts.face.file.split('/')) : null;
     if (!faceFile) bad('창 부품이 목록에 없다');
     else {
-      const names = tar(['-tzf', faceFile]).toString('utf8').split(/\r?\n/).filter(Boolean);
+      const names = tarRead(faceFile, ['-tz']).toString('utf8').split(/\r?\n/).filter(Boolean);
       const pre = names.filter((n) => /^\.\/node_modules\/node-pty\/prebuilds\/[^/]+\/$/.test(n)).map((n) => n.split('/')[4]);
       judge('창: 가상 터미널 부품은 맥용(darwin-arm64)만 실렸다', pre.join() === 'darwin-arm64' && names.includes('./node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper') ? [] : [`실린 것: ${pre.join(', ') || '없음'}`]);
       judge('창: 윈도우용 실행 파일(.exe · .dll)이 없다', names.filter((n) => /\.(exe|dll)$/i.test(n)).slice(0, 20));
@@ -235,13 +236,13 @@ export async function verify(opts, { log = console.log } = {}) {
         const keep = faceProductFilter(readJson(path.join(stage, 'lock.json')).parts.face.exclude ?? []);
         const want = new Map([...treeAt(faceDir, faceRef)].filter(([p]) => keep(p)));
         const out = path.join(work, 'face'); fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(out, { recursive: true });
-        tar(['-xzf', faceFile, '-C', out, '--exclude', './node_modules']);
+        tarExtract(faceFile, out, { extra: ['--exclude', './node_modules'] });
         fs.rmSync(path.join(out, 'node_modules'), { recursive: true, force: true });
         const got = new Map(walk(out).map((r) => [r, blobOfFile(path.join(out, ...r.split('/')))]));
         judge(`창의 제품 파일 = 창 저장소의 ${faceRef} (${want.size}개 파일)`, diffMaps(want, got, '창'));
         const faceVersion = JSON.parse(git(faceDir, ['show', `${faceRef}:package.json`]).toString('utf8')).version;
         judge(`창의 판 = 목록 파일 (${faceVersion})`, String(manifest.parts.face.version) === String(faceVersion) ? [] : [`목록 ${manifest.parts.face.version}`]);
-        const installed = JSON.parse(tar(['-xzOf', faceFile, './node_modules/.package-lock.json']).toString('utf8'));
+        const installed = JSON.parse(tarRead(faceFile, ['-xzO', './node_modules/.package-lock.json']).toString('utf8'));
         const lock = JSON.parse(git(faceDir, ['show', `${faceRef}:package-lock.json`]).toString('utf8'));
         judge(`창의 의존 묶음 ${Object.keys(installed.packages ?? {}).length}개 = 창의 잠금 파일`, compareInstalledLock(installed, lock));
       }
@@ -251,8 +252,8 @@ export async function verify(opts, { log = console.log } = {}) {
     const upFile = manifest.parts.updater?.file ? path.join(payload, ...manifest.parts.updater.file.split('/')) : null;
     if (!upFile) bad('업데이트 적용 도구가 목록에 없다');
     else {
-      const upNames = tar(['-tzf', upFile]).toString('utf8').split(/\r?\n/).filter((n) => n && n !== './');
-      const same = upNames.join() === './apply.mjs' && blobSha(tar(['-xzOf', upFile, './apply.mjs'])) === tree.get('updater/apply.mjs');
+      const upNames = tarRead(upFile, ['-tz']).toString('utf8').split(/\r?\n/).filter((n) => n && n !== './');
+      const same = upNames.join() === './apply.mjs' && blobSha(tarRead(upFile, ['-xzO', './apply.mjs'])) === tree.get('updater/apply.mjs');
       judge(`업데이트 적용 도구(apply.mjs) = 저장소의 ${ref}`, same ? [] : [`실린 것: ${upNames.join(', ')}`]);
     }
   } finally {

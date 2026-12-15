@@ -120,16 +120,35 @@ function buildCodex({ part, work, cacheDir }) {
   for (const f of ['package.json', 'package-lock.json']) fs.rmSync(path.join(work, f), { force: true });
 }
 
+// 윈도우의 tar 는 한글이나 〖 〗 가 든 경로의 파일을 열지 못한다(경로를 시스템 코드 페이지로 바꾸다 글자가 깨진다).
+// 그래서 묶음 파일은 경로로 넘기지 않고 node 가 열어서 표준 입력 · 출력으로 잇고, 폴더는 작업 폴더(cwd)로 준다.
+/** 폴더를 tar.gz 하나로 묶는다. */
 function tarDir(dir, outFile) {
   fs.mkdirSync(path.dirname(outFile), { recursive: true });
   fs.rmSync(outFile, { force: true });
-  sh(TAR, ['-czf', outFile, '-C', dir, '.']);
+  const fd = fs.openSync(outFile, 'w');
+  try { sh(TAR, ['-czf', '-', '.'], { cwd: dir, stdio: ['ignore', fd, 'pipe'] }); } finally { fs.closeSync(fd); }
+}
+/** 묶음을 폴더에 푼다. gz = tar.gz 인가(zip 은 false). extra = tar 에 더 줄 인자. */
+export function tarExtract(archive, dest, { gz = true, extra = [] } = {}) {
+  fs.mkdirSync(dest, { recursive: true });
+  const fd = fs.openSync(archive, 'r');
+  try { sh(TAR, [gz ? '-xzf' : '-xf', '-', ...extra], { cwd: dest, stdio: [fd, 'pipe', 'pipe'] }); } finally { fs.closeSync(fd); }
+}
+/** 묶음에서 읽기만 한다: args 는 `-tz` (이름 목록)나 `-xzO <안의 경로>` (파일 하나의 내용). 돌려주는 값 = 바이트. */
+export function tarRead(archive, args) {
+  const fd = fs.openSync(archive, 'r');
+  try {
+    const r = spawnSync(TAR, [args[0], '-f', '-', ...args.slice(1)], { stdio: [fd, 'pipe', 'pipe'], maxBuffer: 256 << 20, windowsHide: true });
+    if (r.status !== 0) throw new Error(`tar ${args.join(' ')} → ${r.status}: ${String(r.stderr || r.error?.message || '').slice(-400)}`);
+    return r.stdout;
+  } finally { fs.closeSync(fd); }
 }
 
 export function extractWinZip(zip, dest) {
   fs.rmSync(dest, { recursive: true, force: true });
   fs.mkdirSync(dest, { recursive: true });
-  if (WIN) sh(TAR, ['-xf', zip, '-C', dest]);
+  if (WIN) tarExtract(zip, dest, { gz: false });
   else sh('unzip', ['-q', zip, '-d', dest]);
   const hit = fs.existsSync(path.join(dest, 'payload')) ? dest : fs.readdirSync(dest).map((d) => path.join(dest, d)).find((d) => fs.existsSync(path.join(d, 'payload')));
   if (!hit) throw new Error('윈도우 묶음 안에서 payload 폴더를 찾지 못했습니다');
