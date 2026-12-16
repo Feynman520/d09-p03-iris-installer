@@ -1,5 +1,7 @@
 // installer/lib/agylock.mjs — Antigravity 화면 잠금의 설치기 쪽 판정(2.0.67).
 //
+// 2026-12-16 사용자 결정으로 기본값이 'open' 이다(모든 사용자에게 열림). 잠긴 길(기본값을 'locked' 로 되돌린 판)은
+// 시험이 `def: 'locked'` 를 주입해 계속 본다(아래 LOCKED) — 되돌리는 날에도 그 길이 그대로 서 있게.
 // 열쇠 파일은 시험이 그때그때 임시 폴더에 쓴다. 저장소 · 시험 자료에 실제 파일로 두지 않는다(맨 아래 시험이 본다).
 // 실제 계정을 사용하지 않고 창의 잠금 판정과 비교한다.
 import { test } from 'node:test';
@@ -73,31 +75,61 @@ const TABLE = [
 ];
 const DEFAULTS = ['locked', 'open', 'OPEN', ' open', '', null, undefined, true];
 const asReader = (text) => () => { if (typeof text === 'undefined') throw new Error('ENOENT'); return text; };
+/** 잠긴 길을 보는 주입 값(기본값을 'locked' 로 되돌린 판과 같은 판정) */
+const LOCKED = { def: 'locked' };
 
-test('기본값은 locked 이고 열쇠 자리는 <루트>\\_agent\\setup\\iris-keys.json 의 antigravity 칸', () => {
-  assert.equal(AGY_LOCK_DEFAULT, 'locked');
+test('기본값은 open 이고(2026-12-16 사용자 결정) 열쇠 자리는 <루트>\\_agent\\setup\\iris-keys.json 의 antigravity 칸', () => {
+  assert.equal(AGY_LOCK_DEFAULT, 'open');
   assert.deepEqual(AGY_KEY_FILE, ['_agent', 'setup', 'iris-keys.json']);
   assert.equal(AGY_LOCK_ID, 'antigravity');
+});
+
+test('agyLock: 기본값(주입 없음)에서는 어느 PC 든 열림 — 열쇠 파일을 읽지 않는다(없어도 · 깨져도 · 루트가 없어도 같다)', () => {
+  let reads = 0;
+  const never = () => { reads += 1; throw new Error('must not be read'); };
+  for (const root of ['X:\\practice', undefined, null, '']) {
+    assert.deepEqual(agyLock(root, { readText: never }), { state: 'open', why: 'default-open' }, String(root));
+  }
+  assert.equal(reads, 0, '기본값이 열림이면 열쇠를 읽을 일이 없다');
+  // 열쇠의 글이 무엇이든 답이 같다(열쇠는 열기만 한다 — 열린 기본값을 잠그지 못한다).
+  for (const [name, text] of TABLE) {
+    assert.deepEqual(agyLock('X:\\practice', { readText: asReader(text) }), { state: 'open', why: 'default-open' }, name);
+  }
+  // 실제 파일로도 같다: 없는 폴더 · 깨진 열쇠 · "locked" 라고 적힌 열쇠.
+  const a = tmpRoot('default');
+  try {
+    assert.deepEqual(agyLock(a), { state: 'open', why: 'default-open' }, '열쇠 없음');
+    assert.equal(agyLocked(a), false);
+    for (const text of ['{ broken', '{"antigravity":"locked"}', '']) {
+      putKey(a, text);
+      assert.deepEqual(agyLock(a), { state: 'open', why: 'default-open' }, text);
+      assert.equal(agyLocked(a), false, text);
+    }
+    assert.equal(fs.readFileSync(path.join(a, ...AGY_KEY_FILE), 'utf8'), '', '열쇠 파일을 고치지 않는다');
+  } finally {
+    fs.rmSync(a, { recursive: true, force: true });
+  }
+  assert.equal(agyLocked(undefined), false);
 });
 
 test('keyOpens: 객체이고 그 칸이 정확히 "open" 일 때만 연다(입력표)', () => {
   for (const [name, text, opens] of TABLE) assert.equal(keyOpens(text), opens, name);
 });
 
-test('agyLock: 입력표 전체 — 여는 줄만 open, 까닭 낱말은 정해진 여섯 가운데 하나', () => {
+test('agyLock(기본값 locked 주입): 입력표 전체 — 여는 줄만 open, 까닭 낱말은 정해진 여섯 가운데 하나', () => {
   const WHY = new Set(['default-open', 'no-root', 'no-key', 'bad-key', 'not-open', 'key']);
   for (const [name, text, opens] of TABLE) {
-    const r = agyLock('X:\\practice', { readText: asReader(text) });
+    const r = agyLock('X:\\practice', { ...LOCKED, readText: asReader(text) });
     assert.equal(r.state, opens ? 'open' : 'locked', name);
     assert.ok(WHY.has(r.why), `${name}: ${r.why}`);
     assert.equal(r.why === 'key', opens, name);
   }
-  assert.equal(agyLock('X:\\practice', { readText: asReader(undefined) }).why, 'no-key');
-  assert.equal(agyLock('X:\\practice', { readText: asReader(null) }).why, 'no-key');
-  assert.equal(agyLock('X:\\practice', { readText: asReader('[]') }).why, 'bad-key');
-  assert.equal(agyLock('X:\\practice', { readText: asReader('{ broken') }).why, 'bad-key');
-  assert.equal(agyLock('X:\\practice', { readText: asReader('{}') }).why, 'not-open');
-  assert.equal(agyLock('X:\\practice', { readText: asReader('{"antigravity":"OPEN"}') }).why, 'not-open');
+  assert.equal(agyLock('X:\\practice', { ...LOCKED, readText: asReader(undefined) }).why, 'no-key');
+  assert.equal(agyLock('X:\\practice', { ...LOCKED, readText: asReader(null) }).why, 'no-key');
+  assert.equal(agyLock('X:\\practice', { ...LOCKED, readText: asReader('[]') }).why, 'bad-key');
+  assert.equal(agyLock('X:\\practice', { ...LOCKED, readText: asReader('{ broken') }).why, 'bad-key');
+  assert.equal(agyLock('X:\\practice', { ...LOCKED, readText: asReader('{}') }).why, 'not-open');
+  assert.equal(agyLock('X:\\practice', { ...LOCKED, readText: asReader('{"antigravity":"OPEN"}') }).why, 'not-open');
 });
 
 test('agyLock: 기본값이 정확히 open 이면 열쇠를 읽지 않고 열림 — 그 밖의 기본값은 열쇠를 본다', () => {
@@ -112,56 +144,56 @@ test('agyLock: 기본값이 정확히 open 이면 열쇠를 읽지 않고 열림
   }
 });
 
-test('agyLock: 루트가 없으면 잠김 — 읽지도 않는다', () => {
+test('agyLock(기본값 locked 주입): 루트가 없으면 잠김 — 읽지도 않는다', () => {
   let reads = 0;
   const count = () => { reads += 1; return OPEN; };
   for (const root of [undefined, null, '', 0, 42, {}, []]) {
-    assert.deepEqual(agyLock(root, { readText: count }), { state: 'locked', why: 'no-root' }, String(root));
+    assert.deepEqual(agyLock(root, { ...LOCKED, readText: count }), { state: 'locked', why: 'no-root' }, String(root));
   }
   assert.equal(reads, 0);
 });
 
-test('agyLock: 실제 파일 — 없음 · 폴더 · 빈 파일 · 머리표 · 연습 루트의 열쇠만 본다', () => {
+test('agyLock(기본값 locked 주입): 실제 파일 — 없음 · 폴더 · 빈 파일 · 머리표 · 연습 루트의 열쇠만 본다', () => {
   const a = tmpRoot('a');
   const b = tmpRoot('b');
   try {
-    assert.deepEqual(agyLock(a), { state: 'locked', why: 'no-key' }, '파일 없음');
-    assert.equal(agyLocked(a), true);
+    assert.deepEqual(agyLock(a, LOCKED), { state: 'locked', why: 'no-key' }, '파일 없음');
     fs.mkdirSync(path.join(a, ...AGY_KEY_FILE), { recursive: true });
-    assert.deepEqual(agyLock(a), { state: 'locked', why: 'no-key' }, '그 자리가 폴더');
+    assert.deepEqual(agyLock(a, LOCKED), { state: 'locked', why: 'no-key' }, '그 자리가 폴더');
     fs.rmSync(path.join(a, ...AGY_KEY_FILE), { recursive: true, force: true });
 
     putKey(a, '');
-    assert.deepEqual(agyLock(a), { state: 'locked', why: 'bad-key' }, '빈 파일');
+    assert.deepEqual(agyLock(a, LOCKED), { state: 'locked', why: 'bad-key' }, '빈 파일');
     putKey(a, '{"about":"x"}');
-    assert.deepEqual(agyLock(a), { state: 'locked', why: 'not-open' });
+    assert.deepEqual(agyLock(a, LOCKED), { state: 'locked', why: 'not-open' });
 
     putKey(a, OPEN);
-    assert.deepEqual(agyLock(a), { state: 'open', why: 'key' });
-    assert.equal(agyLocked(a), false);
-    assert.deepEqual(agyLock(b), { state: 'locked', why: 'no-key' }, '다른 루트의 열쇠는 보지 않는다');
+    assert.deepEqual(agyLock(a, LOCKED), { state: 'open', why: 'key' });
+    assert.deepEqual(agyLock(b, LOCKED), { state: 'locked', why: 'no-key' }, '다른 루트의 열쇠는 보지 않는다');
 
     // 메모장 · 옛 PowerShell 이 붙이는 UTF-8 머리표(EF BB BF) 하나는 벗긴다. 둘이면 깨진 글이다.
     putKey(a, Buffer.concat([Buffer.from([0xEF, 0xBB, 0xBF]), Buffer.from(OPEN, 'utf8')]));
-    assert.deepEqual(agyLock(a), { state: 'open', why: 'key' }, '머리표 하나');
+    assert.deepEqual(agyLock(a, LOCKED), { state: 'open', why: 'key' }, '머리표 하나');
     putKey(a, Buffer.concat([Buffer.from([0xEF, 0xBB, 0xBF, 0xEF, 0xBB, 0xBF]), Buffer.from(OPEN, 'utf8')]));
-    assert.deepEqual(agyLock(a), { state: 'locked', why: 'bad-key' }, '머리표 둘');
+    assert.deepEqual(agyLock(a, LOCKED), { state: 'locked', why: 'bad-key' }, '머리표 둘');
     // UTF-16 으로 저장한 파일은 읽히지 않는 글이다(잠김).
     putKey(a, Buffer.from(`${BOM}${OPEN}`, 'utf16le'));
-    assert.equal(agyLock(a).state, 'locked', 'UTF-16');
+    assert.equal(agyLock(a, LOCKED).state, 'locked', 'UTF-16');
 
     // 읽을 때마다 다시 본다(이 모듈은 값을 기억하지 않는다 — 언제 한 번 읽을지는 부르는 쪽이 정한다).
     putKey(a, OPEN);
-    assert.equal(agyLock(a).state, 'open');
+    assert.equal(agyLock(a, LOCKED).state, 'open');
     fs.rmSync(path.join(a, ...AGY_KEY_FILE));
-    assert.equal(agyLock(a).state, 'locked');
+    assert.equal(agyLock(a, LOCKED).state, 'locked');
+    // agyLocked 는 주입구가 없다(늘 이 판의 기본값으로 본다) — 열린 판에서는 열쇠가 있든 없든 잠기지 않았다고 답한다.
+    assert.equal(agyLocked(a), AGY_LOCK_DEFAULT !== 'open');
   } finally {
     fs.rmSync(a, { recursive: true, force: true });
     fs.rmSync(b, { recursive: true, force: true });
   }
 });
 
-test('agyLock: 환경 변수로 여는 길은 없다 — 모듈이 환경 변수를 읽지 않는다', () => {
+test('agyLock: 환경 변수는 판정에 쓰이지 않는다(여는 길도 잠그는 길도 없다) — 모듈이 환경 변수를 읽지 않는다', () => {
   const root = tmpRoot('env');
   const elsewhere = tmpRoot('env-open');
   putKey(elsewhere, OPEN);
@@ -174,10 +206,14 @@ test('agyLock: 환경 변수로 여는 길은 없다 — 모듈이 환경 변수
   const saved = {};
   for (const n of [...names, ...paths]) saved[n] = process.env[n];
   try {
+    // 여는 쪽: 기본값이 locked 인 판정에서 환경 변수가 전부 open 이고 다른 폴더에 열쇠가 있어도 열리지 않는다.
     for (const n of names) process.env[n] = 'open';
     for (const n of paths) process.env[n] = elsewhere;
-    assert.deepEqual(agyLock(root), { state: 'locked', why: 'no-key' });
-    assert.equal(agyLocked(root), true);
+    assert.deepEqual(agyLock(root, LOCKED), { state: 'locked', why: 'no-key' });
+    // 잠그는 쪽: 이 판의 기본값(open)에서 환경 변수가 전부 locked 여도 잠기지 않는다.
+    for (const n of names) process.env[n] = 'locked';
+    assert.deepEqual(agyLock(root), { state: 'open', why: 'default-open' });
+    assert.equal(agyLocked(root), false);
   } finally {
     for (const [n, v] of Object.entries(saved)) { if (v === undefined) delete process.env[n]; else process.env[n] = v; }
     fs.rmSync(root, { recursive: true, force: true });
@@ -239,20 +275,22 @@ test('창과 설치기의 잠금 해제 사유가 같다. 계정 설정 파일�
     fs.mkdirSync(setup, { recursive: true });
     fs.writeFileSync(path.join(setup,'gate-antigravity.json'), OPEN);
     fs.writeFileSync(path.join(setup,'iris-gate-mode.json'), '{"version":1,"mode":"official"}');
-    assert.deepEqual(agyLock(folder), {state:'locked',why:'no-key'});
+    assert.deepEqual(agyLock(folder, LOCKED), {state:'locked',why:'no-key'});
     for (const [name, text] of TABLE) {
       for (const def of DEFAULTS) {
         const ours=agyLock(folder, {readText:asReader(text), def});
-        const theirs=face.judgeLock(def ?? AGY_LOCK_DEFAULT, typeof text === 'string' ? text : null);
-        assert.equal(ours.state, theirs.state, name);
-        assert.equal(ours.why === 'key', theirs.source === 'key', name);
-        assert.equal(ours.why === 'default-open', theirs.source === 'default' && theirs.state === 'open', name);
+        // 주입하지 않은 것(undefined)만 이 판의 기본값이다. null 은 "open 이 아닌 값"이라 양쪽 다 열쇠를 본다
+        // (기본값이 locked 였을 때는 `def ?? 기본값` 으로 적어도 답이 같았다 — 기본값이 open 인 판에서는 갈린다).
+        const theirs=face.judgeLock(def === undefined ? AGY_LOCK_DEFAULT : def, typeof text === 'string' ? text : null);
+        assert.equal(ours.state, theirs.state, `${name} / 기본값 ${String(def)}`);
+        assert.equal(ours.why === 'key', theirs.source === 'key', `${name} / 기본값 ${String(def)}`);
+        assert.equal(ours.why === 'default-open', theirs.source === 'default' && theirs.state === 'open', `${name} / 기본값 ${String(def)}`);
       }
     }
     putKey(folder, OPEN);
-    assert.deepEqual(agyLock(folder), {state:'open', why:'key'});
+    assert.deepEqual(agyLock(folder, LOCKED), {state:'open', why:'key'});
     fs.unlinkSync(path.join(folder, ...AGY_KEY_FILE));
-    assert.equal(agyLocked(folder), true);
+    assert.equal(agyLock(folder, LOCKED).state, 'locked');
   } finally {
     fs.rmSync(folder, {recursive:true,force:true});
   }

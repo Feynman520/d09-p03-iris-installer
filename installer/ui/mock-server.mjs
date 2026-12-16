@@ -11,7 +11,8 @@
 //   --login-reason window-closed|page-blocked|login-required   로그인이 그 까닭으로 실패한다
 //             ok = 승인 대기 → 받음(기본) · fail = 시간 초과 · wait = 승인 대기에서 멈춤 · none = 카드 없음
 //             카드는 Claude 로그인이 끝난 뒤에만 보인다(ChatGPT 만 고르면 없다). 가짜라 아무것도 받지 않고 쓰지 않는다.
-//   --agy-key    Antigravity 열쇠가 열린 PC 의 화면(2.0.67): 잠긴 줄의 설명만 바뀐다 — 이 판에서는 그 PC 에서도 고를 수 없다
+//   --agy-locked Antigravity 가 잠긴 화면(기본값을 'locked' 로 되돌린 판): 꼬리표 「곧 열립니다」. 주지 않으면 진짜 서버의 기본값처럼 열림(「설치 뒤 연결」)
+//                — 어느 쪽이든 그 줄은 고를 수 없다. 옛 인자 --agy-key(열쇠가 열린 PC)는 주어도 달라지는 것이 없다: 열림이 기본이다
 
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -62,8 +63,9 @@ const state = {
     verification: { state: 'pending', accounts: [] },
   },
   report: null,
-  // 2.0.67 — 화면 잠금. 진짜 서버는 설치 폴더의 열쇠 파일로 판정한다(lib/agylock.mjs). 여기서는 인자로만 고른다 — 파일을 읽지 않는다.
-  locks: { antigravity: flag('agy-key') ? 'open' : 'locked' },
+  // 2.0.67 — 화면 잠금. 진짜 서버는 lib/agylock.mjs 로 판정한다(기본값 'open' — 2026-12-16 사용자 결정. 기본값이 'locked' 인 판에서만 설치 폴더의 열쇠 파일을 본다).
+  // 여기서는 인자로만 고른다 — 파일을 읽지 않는다. 옛 인자 --agy-key 는 읽지 않는다(모르는 인자처럼 지나간다 — 열림이 기본이다).
+  locks: { antigravity: flag('agy-locked') ? 'locked' : 'open' },
 };
 
 function precheckResult() {

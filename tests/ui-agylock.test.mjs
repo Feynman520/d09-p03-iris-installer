@@ -1,8 +1,12 @@
-// 2.0.67 — 설치 화면의 Antigravity 잠긴 줄(③ 구독 고르기 · ⑦ 계정 연결).
+// 2.0.67 — 설치 화면의 Antigravity 줄(③ 구독 고르기 · ⑦ 계정 연결).
 //
+// 2026-12-16 사용자 결정으로 잠금의 기본값이 'open' 이다(모든 사용자에게 열림). 화면에서 달라지는 것은 그 줄의 글뿐이다:
+//   열림 = 꼬리표 「설치 뒤 연결」 + 따로 설치하면 IRIS 창에서 연결한다는 안내 · 잠김(기본값을 되돌린 판) = 꼬리표 「곧 열립니다」 + "준비 중입니다. 곧 열립니다."
 // 지키는 것:
-//   · 셋째 줄 `Antigravity` + 꼬리표 「곧 열립니다」 — 체크 상자는 꺼져 있고 눌리지 않는다.
-//   · 이번 판에서는 **열쇠가 열린 PC 에서도 고를 수 없다**(받기 장치를 싣지 않았다). 달라지는 것은 설명 한 줄뿐이다.
+//   · 셋째 줄 `Antigravity` + 꼬리표 — 체크 상자는 꺼져 있고 눌리지 않는다(열림 · 잠김 어느 쪽이든).
+//   · **잠금이 열린 PC 에서도 고를 수 없다**(받기 장치를 싣지 않았다). 달라지는 것은 꼬리표와 설명뿐이다.
+//   · HTML 에 적힌 첫 글은 이 판의 기본값과 같은 상태의 글이다(서버 답을 받기 전에 다른 글이 잠깐 보이지 않게).
+//   · 서버가 잠김이라고 답하면 잠긴 글로 다시 그린다 — 잠긴 길의 글과 모양은 2.0.67 그대로다.
 //   · 「다음」 · 「바꾼 대로 적용」은 지금까지처럼 클로드 · 챗지피티만 읽는다 — 그 체크 상자가 억지로 켜져도 서버에 보내지 않는다.
 //   · 구독 고르기 화면의 기존 요소(안내 글 · 두 줄 · 단추)는 글자까지 그대로다.
 //   · 요약 · 완료 화면에는 Antigravity 를 적지 않는다.
@@ -14,6 +18,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { AGY_LOCK_DEFAULT } from '../installer/lib/agylock.mjs';
 
 const NODE_FETCH = globalThis.fetch; // 흐름 시험이 가짜로 바꾸기 전의 것
 const UI = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'installer', 'ui');
@@ -22,9 +27,15 @@ const script = /<script type="module">([\s\S]*?)<\/script>/.exec(html)?.[1] ?? '
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'iris-ui-agylock-'));
 after(() => { fs.rmSync(dir, { recursive: true, force: true }); });
 
-const TAG = '곧 열립니다';
+const TAG_LOCKED = '곧 열립니다';
 const NOTE_LOCKED = '준비 중입니다. 곧 열립니다.';
-const NOTE_KEY = '이 PC 는 시험 열쇠가 있지만, 설치 프로그램에서 받는 기능은 아직 준비 중입니다.';
+const TAG_OPEN = '설치 뒤 연결';
+const NOTE_OPEN = '이 설치 프로그램은 Antigravity 를 받지 않습니다. 구글의 공식 프로그램을 따로 설치하면 IRIS 창의 IRIS Gate 에서 계정을 연결할 수 있습니다.';
+// HTML 에 적힌 첫 글 = 이 판의 기본값과 같은 상태의 글. 기본값을 'locked' 로 되돌리는 날에는 index.html 의 두 줄에 적힌 첫 글도
+// 잠긴 글로 되돌린다(안 하면 아래 두 시험이 알려 준다 — 서버 답이 오기 전에 열림 글이 잠깐 보이게 된다).
+const FIRST_OPEN = AGY_LOCK_DEFAULT === 'open';
+const TAG_FIRST = FIRST_OPEN ? TAG_OPEN : TAG_LOCKED;
+const NOTE_FIRST = FIRST_OPEN ? NOTE_OPEN : NOTE_LOCKED;
 const card = (id) => new RegExp(`<section class="card" id="card-${id}"[\\s\\S]*?</section>`).exec(html)?.[0] ?? '';
 /** 스크립트에서 그 함수 하나의 글(다음 최상위 선언 앞까지) */
 const fnBody = (head) => { const i = script.indexOf(head); assert.ok(i >= 0, `${head} 를 찾는다`); const rest = script.slice(i + head.length); const j = rest.search(/\n(async function |function |const |let |\$\()/); return rest.slice(0, j < 0 ? undefined : j); };
@@ -32,32 +43,34 @@ const fnBody = (head) => { const i = script.indexOf(head); assert.ok(i >= 0, `${
 // ---------------------------------------------------------------------------
 // 글자 수준
 // ---------------------------------------------------------------------------
-test('③ 구독 고르기: 셋째 줄 Antigravity + 「곧 열립니다」 — 체크 상자는 처음부터 꺼져 있다', () => {
+test('③ 구독 고르기: 셋째 줄 Antigravity + 꼬리표(이 판의 첫 글 = 「설치 뒤 연결」) — 체크 상자는 처음부터 꺼져 있다', () => {
   const c = card('choice');
   const row = /<label class="pick locked" id="pick-antigravity"[^>]*>[\s\S]*?<\/label>/.exec(c)?.[0];
-  assert.ok(row, '잠긴 줄이 ③ 카드 안에 있다');
+  assert.ok(row, '고를 수 없는 줄이 ③ 카드 안에 있다');
   assert.match(row, /<input type="checkbox" id="sub-antigravity" value="antigravity" disabled>/, '꺼진 체크 상자(checked 없음)');
   assert.doesNotMatch(row, /checked/);
   assert.match(row, /<b>Antigravity<\/b>/);
-  assert.ok(row.includes(`<span class="soon">${TAG}</span>`), '꼬리표');
-  assert.ok(row.includes(`<span class="sub" id="sub-antigravity-note">${NOTE_LOCKED}</span>`), '설명 한 줄');
+  assert.ok(row.includes(`<span class="soon" id="sub-antigravity-tag">${TAG_FIRST}</span>`), `꼬리표의 첫 글이 기본값(${AGY_LOCK_DEFAULT})의 글이다`);
+  assert.ok(row.includes(`<span class="sub" id="sub-antigravity-note">${NOTE_FIRST}</span>`), `설명 한 줄의 첫 글이 기본값(${AGY_LOCK_DEFAULT})의 글이다`);
   assert.match(row, /aria-disabled="true"/);
   // 셋째 줄이다: 클로드 → 챗지피티 → Antigravity 차례.
   const order = ['id="sub-claude"', 'id="sub-chatgpt"', 'id="sub-antigravity"'].map((s) => c.indexOf(s));
   assert.ok(order[0] > 0 && order[0] < order[1] && order[1] < order[2], '차례');
-  // 받는 법 · 설치 명령 같은 글이 없다(이 판은 받지 않는다).
-  assert.doesNotMatch(row, /내려받|설치 명령|agy|로그인|계정/);
+  // 받는 법 · 설치 명령 · 받는 주소 같은 글이 없다(이 설치 프로그램은 받지 않는다). 열림 글의 "따로 설치하면 … 계정을 연결"은 안내일 뿐이다.
+  assert.doesNotMatch(row, /내려받|설치 명령|agy|로그인|https?:|href=|www\./);
+  if (!FIRST_OPEN) assert.doesNotMatch(row, /계정/, '잠긴 글에는 계정 이야기가 없다(2.0.67 그대로)');
 });
 
-test('⑦ 계정 연결: 「이번 설치에서 쓸 구독」에 꺼진 셋째 칸 Antigravity + 「곧 열립니다」', () => {
+test('⑦ 계정 연결: 「이번 설치에서 쓸 구독」에 꺼진 셋째 칸 Antigravity + 꼬리표(이 판의 첫 글 = 「설치 뒤 연결」)', () => {
   const c = card('online');
   const row = /<label class="lc-locked" id="lc-antigravity"[^>]*>[\s\S]*?<\/label>/.exec(c)?.[0];
-  assert.ok(row, '잠긴 칸이 ⑦ 카드의 구독 다시 고르기 줄 안에 있다');
+  assert.ok(row, '고를 수 없는 칸이 ⑦ 카드의 구독 다시 고르기 줄 안에 있다');
   assert.match(row, /<input type="checkbox" id="chk-antigravity" disabled>/);
   assert.doesNotMatch(row, /checked/);
   assert.ok(row.includes(' Antigravity '));
-  assert.ok(row.includes(`<span class="soon">${TAG}</span>`));
-  assert.ok(row.includes(`title="${NOTE_LOCKED}"`), '설명은 그 칸의 풍선말로');
+  assert.ok(row.includes(`<span class="soon" id="lc-antigravity-tag">${TAG_FIRST}</span>`), `꼬리표의 첫 글이 기본값(${AGY_LOCK_DEFAULT})의 글이다`);
+  assert.ok(row.includes(`title="${NOTE_FIRST}"`), '설명은 그 칸의 풍선말로');
+  assert.doesNotMatch(row, /내려받|설치 명령|agy|로그인|https?:|href=|www\./);
   assert.match(row, /aria-disabled="true"/);
   const order = ['id="chk-claude"', 'id="chk-chatgpt"', 'id="chk-antigravity"', 'id="btn-choice-apply"'].map((s) => c.indexOf(s));
   assert.ok(order.every((n, i) => n > 0 && (i === 0 || order[i - 1] < n)), '차례: 클로드 · 챗지피티 · Antigravity · 적용 단추');
@@ -111,18 +124,30 @@ test('요약 · 완료 화면 · 로그인 상자에는 Antigravity 를 적지 �
   for (const id of ['summary', 'done', 'setup', 'update', 'auto', 'locate', 'precheck', 'report', 'reinstall', 'structure']) {
     assert.doesNotMatch(card(id), /antigravity/i, `card-${id}`);
   }
-  // 화면에 보이는 글자(HTML 쪽)는 잠긴 줄 둘뿐이다.
+  // 화면에 보이는 글자(HTML 쪽)는 그 줄 둘뿐이다. 열림 글은 설명에도 그 이름을 한 번씩 적는다(③ 설명 한 줄 · ⑦ 풍선말).
   const markup = html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<style[\s\S]*?<\/style>/g, '');
-  assert.equal((markup.match(/Antigravity/g) || []).length, 2, '③ 한 번 · ⑦ 한 번');
+  const outside = markup
+    .replace(/<label class="pick locked" id="pick-antigravity"[^>]*>[\s\S]*?<\/label>/, '')
+    .replace(/<label class="lc-locked" id="lc-antigravity"[^>]*>[\s\S]*?<\/label>/, '');
+  assert.doesNotMatch(outside, /antigravity/i, '그 줄 둘 밖에는 그 낱말이 없다');
+  assert.equal((markup.match(/Antigravity/g) || []).length, FIRST_OPEN ? 4 : 2, '③ 이름 · ⑦ 이름(+ 열림 글이면 ③ 설명 · ⑦ 풍선말에 한 번씩)');
   // 설치기 화면은 그 프로그램 · 설정 폴더 · 열쇠 파일의 이름을 모른다.
   assert.doesNotMatch(html, /agy\.exe|\.gemini|iris-keys|AGY_CLI/);
 });
 
-test('잠긴 줄을 그리는 함수: 설명만 잠금에 따라 바뀌고, 체크 상자는 어느 쪽이든 꺼져 있다', () => {
-  assert.ok(script.includes(`const AGY_NOTE_LOCKED = '${NOTE_LOCKED}';`));
-  assert.ok(script.includes(`const AGY_NOTE_KEY = '${NOTE_KEY}';`));
+test('그 줄을 그리는 함수: 꼬리표와 설명만 잠금에 따라 바뀌고, 체크 상자는 어느 쪽이든 꺼져 있다', () => {
+  assert.ok(script.includes(`const AGY_TAG_LOCKED = '${TAG_LOCKED}';`));
+  assert.ok(script.includes(`const AGY_NOTE_LOCKED = '${NOTE_LOCKED}';`), '잠긴 글은 2.0.67 그대로 남아 있다');
+  assert.ok(script.includes(`const AGY_TAG_OPEN = '${TAG_OPEN}';`));
+  assert.ok(script.includes(`const AGY_NOTE_OPEN = '${NOTE_OPEN}';`));
+  // "시험 열쇠가 있지만 …" 글은 없앴다: 열림 = 모두에게 열림이고, 열쇠로 열린 PC 와 기본값으로 열린 PC 를 화면에서 구별하지 않는다.
+  assert.doesNotMatch(html, /AGY_NOTE_KEY|시험 열쇠/);
+  // 창의 "프로그램 없음" 안내와 같은 낱말을 쓴다(같은 대상은 같은 말로): 공식 프로그램 · IRIS 창 · IRIS Gate.
+  for (const w of ['공식 프로그램', 'IRIS 창', 'IRIS Gate']) assert.ok(NOTE_OPEN.includes(w), w);
   const body = fnBody('function renderAgyRow(locks) {');
-  assert.match(body, /locks\.antigravity === 'open'/, '정확히 open 일 때만 열쇠 PC 의 설명');
+  assert.match(body, /locks\.antigravity === 'open'/, '서버가 정확히 open 이라고 답할 때만 열림 글 — 그 밖의 답은 잠긴 글');
+  assert.match(body, /if \(!locks\) return;/, '서버 답이 없으면 글을 건드리지 않는다(HTML 의 첫 글 그대로)');
+  assert.ok(body.indexOf('c.checked = false; c.disabled = true;') >= 0 && body.indexOf('c.checked = false; c.disabled = true;') < body.indexOf('if (!locks) return;'), '답이 없을 때도 두 체크 상자는 끈다(끄는 줄이 먼저)');
   assert.match(body, /c\.checked = false; c\.disabled = true;/, '두 체크 상자를 늘 끄고 잠근다');
   assert.doesNotMatch(body, /disabled = false|checked = true|removeAttribute/, '여는 길이 없다');
   // 복원이 서버의 locks 로 그린다(다른 화면으로 빠지는 길보다 먼저).
@@ -162,7 +187,7 @@ async function loadUi() {
   await import(pathToFileURL(file).href);
 }
 
-test('화면 흐름 ③ (잠긴 PC): 잠긴 줄은 꺼져 있고, 억지로 켜도 「다음」은 클로드 · 챗지피티만 본다', async () => {
+test('화면 흐름 ③ (서버가 잠김이라고 답함 — 기본값을 되돌린 판): 잠긴 글로 다시 그리고, 억지로 켜도 「다음」은 클로드 · 챗지피티만 본다', async () => {
   freshDom();
   const posts = [];
   globalThis.fetch = async (p, opts = {}) => {
@@ -184,6 +209,9 @@ test('화면 흐름 ③ (잠긴 PC): 잠긴 줄은 꺼져 있고, 억지로 켜�
   assert.equal(els.get('sub-antigravity-note').textContent, NOTE_LOCKED);
   assert.equal(els.get('chk-antigravity').disabled, true);
   assert.equal(els.get('lc-antigravity').title, NOTE_LOCKED);
+  // 꼬리표도 잠긴 글로 되돌린다(HTML 의 첫 글이 열림 글인 판에서도).
+  assert.equal(els.get('sub-antigravity-tag').textContent, TAG_LOCKED);
+  assert.equal(els.get('lc-antigravity-tag').textContent, TAG_LOCKED);
 
   // 아무것도 고르지 않음 → 지금까지의 안내, 서버에 보내지 않는다.
   await els.get('btn-choice').onclick();
@@ -204,7 +232,24 @@ test('화면 흐름 ③ (잠긴 PC): 잠긴 줄은 꺼져 있고, 억지로 켜�
   assert.doesNotMatch(els.get('summary-rows')?.innerHTML ?? '', /antigravity/i, '요약에 Antigravity 가 없다');
 });
 
-test('화면 흐름 ⑦ (열쇠가 열린 PC): 설명만 바뀌고 여전히 꺼져 있다 — 「바꾼 대로 적용」도 클로드 · 챗지피티만 보낸다', async () => {
+test('화면 흐름 ③ (서버 답에 잠금 칸이 없음): 글은 건드리지 않고 체크 상자만 끈다', async () => {
+  freshDom();
+  globalThis.fetch = async (p) => {
+    let body = { ok: true };
+    if (p === '/api/state') body = { ok: true, version: '2.0.67', step: 'choice', choice: null, decisions: null, setup: null, online: null, soul: { root: 'X', mode: 'empty' } };
+    else if (p === '/api/presets') body = { presets: [] };
+    return { status: 200, json: async () => body };
+  };
+  for (const id of ['sub-antigravity', 'chk-antigravity']) { els.get(id).disabled = false; els.get(id).checked = true; }
+  // 가짜 DOM 은 HTML 의 글을 읽지 않는다(글 칸은 빈 글로 시작) — 스크립트가 그 칸에 아무것도 쓰지 않았는지를 본다.
+  await loadUi();
+  await until(() => els.get('card-choice').hidden === false, '③ 화면');
+  for (const id of ['sub-antigravity', 'chk-antigravity']) { assert.equal(els.get(id).disabled, true, id); assert.equal(els.get(id).checked, false, id); }
+  for (const id of ['sub-antigravity-tag', 'lc-antigravity-tag', 'sub-antigravity-note']) assert.equal(els.get(id).textContent, '', `${id} 를 건드리지 않는다`);
+  assert.equal(els.get('lc-antigravity').title, '', '풍선말을 건드리지 않는다');
+});
+
+test('화면 흐름 ⑦ (열린 PC — 이 판의 기본값): 「설치 뒤 연결」과 안내 글로 그리고 여전히 꺼져 있다 — 「바꾼 대로 적용」도 클로드 · 챗지피티만 보낸다', async () => {
   freshDom();
   const posts = [];
   let verification = { state: 'pending' };
@@ -227,9 +272,11 @@ test('화면 흐름 ⑦ (열쇠가 열린 PC): 설명만 바뀌고 여전히 꺼
   await loadUi();
   await until(() => els.get('card-online').hidden === false && els.get('login-choice').hidden === false, '⑦ 화면의 구독 다시 고르기 줄');
 
-  // 열쇠 PC: 설명이 바뀐다. 꼬리표 · 꺼짐은 같다.
-  assert.equal(els.get('sub-antigravity-note').textContent, NOTE_KEY);
-  assert.equal(els.get('lc-antigravity').title, NOTE_KEY);
+  // 열린 PC: 꼬리표와 설명이 열림 글이다. 꺼짐은 같다.
+  assert.equal(els.get('sub-antigravity-note').textContent, NOTE_OPEN);
+  assert.equal(els.get('lc-antigravity').title, NOTE_OPEN);
+  assert.equal(els.get('sub-antigravity-tag').textContent, TAG_OPEN);
+  assert.equal(els.get('lc-antigravity-tag').textContent, TAG_OPEN);
   for (const id of ['sub-antigravity', 'chk-antigravity']) { assert.equal(els.get(id).disabled, true, id); assert.equal(els.get(id).checked, false, id); }
   assert.equal(els.get('chk-claude').checked, true);
   assert.equal(els.get('chk-chatgpt').checked, true);
@@ -271,12 +318,13 @@ async function startMock(args) {
   return { post, get, stop: () => { child.kill(); } };
 }
 
-test('가짜 서버: 상태에 locks 칸(기본 locked · --agy-key 면 open) — 받은 antigravity 는 진짜 서버처럼 버린다', async () => {
+test('가짜 서버: 상태에 locks 칸(기본 = 진짜 서버의 기본값과 같은 open · --agy-locked 면 locked) — 받은 antigravity 는 진짜 서버처럼 버린다', async () => {
   const realFetch = globalThis.fetch;
   // 위 흐름 시험이 바꿔 둔 fetch 를 node 의 것으로 되돌린다(이 시험은 진짜 로컬 연결을 쓴다).
   globalThis.fetch = NODE_FETCH;
   try {
-    for (const [args, want] of [[[], 'locked'], [['--agy-key'], 'open']]) {
+    // 옛 인자 --agy-key 는 주어도 달라지는 것이 없다(열림이 기본이다).
+    for (const [args, want] of [[[], AGY_LOCK_DEFAULT], [['--agy-locked'], 'locked'], [['--agy-key'], 'open']]) {
       const m = await startMock(args);
       try {
         assert.deepEqual((await m.get('/api/state')).locks, { antigravity: want });

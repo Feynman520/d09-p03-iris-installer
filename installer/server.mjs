@@ -394,6 +394,10 @@ export function startServer({
   // 서버가 스스로 시작한다 — 적용기가 띄운 숨은 설치기에서 브라우저가 안 열리면 업데이트가 영원히
   // 대기했다(2026-09-19 데스크탑 실측 후보). 시험은 false 로 두고 직접 누른다.
   autoSelfStart = process.env.IRIS_INSTALLER_AUTO_SELFSTART !== '0',
+  // 시험 전용 주입구: Antigravity 화면 잠금 판정(lib/agylock.mjs agyLock 의 둘째 인자 — def · readText)에 그대로 넘긴다.
+  // 설치기(bootstrap.ps1 · .cmd · 아래 parseArgs)는 넘기지 않는다 = 그 모듈의 기본값. 환경 변수 · 명령 인자로 정하는 길은 없다.
+  // 기본값이 'open' 인 판에서도 시험이 잠긴 길(기본값을 되돌린 판)을 계속 보려고 둔다.
+  agyLockOpts,
 } = {}) {
   const uiDir = path.join(HERE, 'ui');
   const version = readPackageVersion(zipRoot);
@@ -617,9 +621,10 @@ export function startServer({
   // 판정은 lib/agylock.mjs 한 곳이고, 이 설치 폴더의 열쇠만 본다(읽기만 — 설치기는 열쇠 파일을 쓰지 않는다).
   // 서버가 뜰 때 **한 번** 읽어 이 실행이 끝날 때까지 쓴다(도는 중에 파일이 바뀌어도 따라가지 않는다 — 창 · 대시보드와 같다).
   // 값은 메모리에만 두고 `GET /api/state` 응답에만 싣는다: 상태 파일 · 영수증 · 인수 문서에 적지 않는다.
-  // 이 판에서 이 값이 바꾸는 것은 화면의 설명 한 줄뿐이다 — 받기 장치를 싣지 않았으므로 열쇠가 열린 PC 에서도
+  // 이 값이 바꾸는 것은 화면의 그 줄에 적는 글(꼬리표와 설명)뿐이다 — 받기 장치를 싣지 않았으므로 열린 PC 에서도
   // Antigravity 는 고를 수 없고, 받은 antigravity 값은 아래 두 선택 길이 잠금과 상관없이 버린다.
-  const agyLockNow = agyLock(soulRoot);
+  // 2026-12-16 사용자 결정으로 기본값이 'open' 이다(모든 사용자에게 열림 — 이때는 열쇠 파일을 읽지 않는다). agyLockOpts 는 시험만 넘긴다.
+  const agyLockNow = agyLock(soulRoot, agyLockOpts);
   const locksView = () => ({ antigravity: agyLockNow.state });
   log(`screen lock: antigravity=${agyLockNow.state} (${agyLockNow.why})`);
   /** 선택 요청이 antigravity 를 실어 왔는가(목록의 값이든 따로 온 칸이든). 버린다는 기록 한 줄에만 쓴다. */
