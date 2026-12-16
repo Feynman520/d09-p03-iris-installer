@@ -3,7 +3,8 @@
 // 윈도우 · 맥 어디서나 돈다. 아무것도 고치지 않는다(임시 폴더에 풀어 읽기만 한다).
 //
 //   node mac/verify-bundle.mjs --bundle <IRIS-Setup-mac-arm64_v….tar.gz> [--ref <설치 패키지 저장소의 커밋>]
-//        [--win-zip <IRIS-Setup_v….zip> | --payload <윈도우 묶음의 payload 폴더>] [--face-dir <창 저장소> [--face-ref <커밋>]] [--work <임시 폴더>] [--keep]
+//        [--win-zip <IRIS-Setup_v….zip> | --payload <윈도우 묶음의 payload 폴더>] [--face-dir <창 저장소> [--face-ref <커밋>]] [--work <임시 폴더>] [--keep] [--paired]
+//   --paired = 릴리스에 붙이기 전의 대조. 묶음의 판과 그 안의 창의 판이 윈도우 묶음의 것과 같아야 한다.
 //
 // 보는 것:
 //   ① 지문 파일(.sha256)의 글이 묶음의 실제 sha256 · 파일 이름과 같다.
@@ -207,6 +208,11 @@ export async function verify(opts, { log = console.log } = {}) {
         if (w.sha256 !== m.sha256 || w.file !== m.file) neutralProblems.push(`${idp}: 윈도우 묶음의 것과 다르다`);
       }
       judge(`공통 부품 ${macLock.neutral.length - 1}개 = 윈도우 묶음(${winManifest.package?.version ?? '?'})의 것`, neutralProblems);
+      // --paired = 릴리스에 붙일 때. 같은 판의 윈도우 묶음과 짝이어야 한다(판 번호 하나 · 두 시스템의 창도 같은 판).
+      if (opts.paired) {
+        judge(`짝: 묶음의 판 = 윈도우 묶음의 판 (${manifest.package?.version})`, String(manifest.package?.version) === String(winManifest.package?.version) ? [] : [`윈도우 묶음은 ${winManifest.package?.version}`]);
+        judge(`짝: 창의 판 = 윈도우 묶음의 창의 판 (${manifest.parts.face?.version})`, String(manifest.parts.face?.version) === String(winManifest.parts?.face?.version) ? [] : [`윈도우 묶음의 창은 ${winManifest.parts?.face?.version}`]);
+      }
       const want = new Map(); const hookBlobs = new Map([...tree].filter(([p]) => p.startsWith('mac/hooks/')).map(([p, v]) => [`policy/hooks/${p.slice('mac/hooks/'.length)}`, `blob:${v}`]));
       for (const dir of ['policy', 'setup']) for (const r of walk(path.join(winPayload, dir))) {
         const rel = `${dir}/${r}`;
